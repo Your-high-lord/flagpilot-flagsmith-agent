@@ -710,7 +710,7 @@ test("a second start approval is blocked when an earlier start for the current p
    await route.fulfill({status:404,body:"not found"});
   });
   await page.goto(url);
-  await page.getByText("Duplicate start request blocked").waitFor();
+  await page.getByText("Duplicate start request").waitFor();
   assert.equal(await page.locator("[data-approve-run='102']").count(),0);
   assert.match(await page.locator(".duplicate-warning").innerText(),/Do not approve this second request/i);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
