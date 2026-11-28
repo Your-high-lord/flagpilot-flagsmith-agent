@@ -103,9 +103,11 @@ async function updateCreationTimeline(runs){
   (run.path===".github/workflows/plan-and-create.yml"||run.path===".github/workflows/promote-pr-review.yml")&&run.head_branch==="main"
  ).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
  const provisionRunId=String(latestProvisioning?.run?.id||"");
- const provisionTime=Date.parse(latestProvisioning?.run?.publishedAt||latestProvisioning?.artifact?.createdAt||"");
- const newerRun=candidates.find(run=>Number.isFinite(provisionTime)&&Date.parse(run.created_at)>provisionTime);
  const provisionRun=candidates.find(run=>String(run.id)===provisionRunId);
+ const provisionRunCreatedAt=Date.parse(provisionRun?.created_at||"");
+ const newerRun=provisionRun&&Number.isFinite(provisionRunCreatedAt)
+  ?candidates.find(run=>Date.parse(run.created_at)>provisionRunCreatedAt)
+  :null;
  const latestPlan=newerRun||provisionRun||candidates[0];
  if(!latestPlan){
   if(latestProvisioning){
