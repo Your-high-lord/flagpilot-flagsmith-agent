@@ -333,12 +333,13 @@ test("rejects Reflect.deleteProperty removal of trackEvent",()=>{
  assert.notEqual(r.status,"flagsmith_sdk_call_found");assert.equal(r.trackingCallFound,false);
 });
 
-test("recognizes the exact conversion event in the real controlled store demo source",async()=>{
+test("fails closed on the controlled store's dynamic event argument while retaining its default event literal",async()=>{
  const source=await readFile("demo/app.js","utf8");
  const result=scanInstrumentationEvidence({eventName:"demo_signup_completed",sourceSha:sha,files:{"demo/app.js":source}});
- assert.equal(result.status,"flagsmith_sdk_call_found");
- assert.equal(result.trackingCallFound,true);
- assert.deepEqual(result.matches.map(match=>match.file),["demo/app.js"]);
+ assert.equal(result.status,"event_literal_only");
+ assert.equal(result.eventLiteralFound,true);
+ assert.equal(result.trackingCallFound,false);
+ assert.deepEqual(result.matches,[]);
 });
 
 test("does not accept a different event name for the controlled store demo",async()=>{
