@@ -1,6 +1,11 @@
 import {readFile,mkdir,writeFile,appendFile} from "node:fs/promises";import {FlagsmithApi} from "../flagsmith/api.js";import {provisionExperiment,readProposal} from "../flagsmith/provision.js";
 const apiKey=process.env.FLAGSMITH_API_KEY,environmentKey=process.env.FLAGSMITH_ENVIRONMENT_KEY;if(!apiKey||!environmentKey)throw new Error("Missing Flagsmith management secret or environment key.");
-const raw=JSON.parse(await readFile("artifacts/plan.json","utf8")) as unknown;const proposal=readProposal(raw);const api=new FlagsmithApi({apiKey,environmentKey,...(process.env.FLAGSMITH_API_URL?{apiUrl:process.env.FLAGSMITH_API_URL}:{})});
-const result=await provisionExperiment(api,proposal);await mkdir("artifacts",{recursive:true});await writeFile("artifacts/provision-result.json",JSON.stringify({target:{projectId:Number(process.env.FLAGSMITH_PROJECT_ID),environmentKey},proposal,result,createdAt:new Date().toISOString()},null,2));
+const raw=JSON.parse(await readFile("artifacts/plan.json","utf8")) as unknown;
+if(!raw||typeof raw!=="object"||Array.isArray(raw))throw new Error("Plan artifact is invalid.");
+const plan=raw as Record<string,unknown>;
+const requestId=typeof plan.requestId==="string"?plan.requestId:"manual";
+if(!/^[A-Za-z0-9._-]{1,80}$/.test(requestId))throw new Error("Plan artifact request ID is invalid.");
+const proposal=readProposal(raw);const api=new FlagsmithApi({apiKey,environmentKey,...(process.env.FLAGSMITH_API_URL?{apiUrl:process.env.FLAGSMITH_API_URL}:{})});
+const result=await provisionExperiment(api,proposal);await mkdir("artifacts",{recursive:true});await writeFile("artifacts/provision-result.json",JSON.stringify({requestId,target:{projectId:Number(process.env.FLAGSMITH_PROJECT_ID),environmentKey},proposal,result,createdAt:new Date().toISOString()},null,2));
 const summary=["## FlagPilot · Provisioning result",`- **Feature:** ${result.feature.name} (ID ${result.feature.id})`,`- **Treatment:** ${result.treatment.value} · key \`${result.treatment.key}\` · ID ${result.treatment.id}`,`- **Metric:** ${result.metric.name} (ID ${result.metric.id}) · event \`${result.metric.eventName}\``,`- **Experiment:** ${result.experiment.name} (ID ${result.experiment.id}) · status \`${result.experiment.status}\``,`- **Experiment link:** ${result.experiment.url}`,`- **Reused:** ${JSON.stringify(result.reused)}`,"","> Experiment has NOT been started. Instrument and verify the demo first; starting requires separate approval.",""].join("\n");
 console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await appendFile(process.env.GITHUB_STEP_SUMMARY,summary);

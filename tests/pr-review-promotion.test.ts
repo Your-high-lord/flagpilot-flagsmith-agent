@@ -26,7 +26,7 @@ const goodReview={
   implementationPlan:{status:"manual_review_required",summary:"Review the current SDK binding before changing the CTA code.",steps:["Inspect the existing Flagsmith provider.","Add the approved flag check around the label only."],tests:["Control shows the current label.","Treatment shows the alternative label."],patch:"",patchNote:"A manual code review is required before applying the feature flag."}
 };
 function report(review:unknown=goodReview,overrides:Record<string,unknown>={}){return{
-  pullRequest:{url:"https://github.com/acme/shop/pull/42",title:"Improve checkout CTA copy",changedFiles,reportedChangedFileCount:changedFiles.length,truncated:false,headSha,baseSha},
+  pullRequest:{url:"https://github.com/acme/shop/pull/42",title:"Improve checkout CTA copy",changedFiles,reportedChangedFileCount:changedFiles.length,truncated:false,headSha,baseSha,draft:false,baseRef:"main",defaultBranch:"main"},
   review,
   createdAt:"2026-11-27T00:00:00.000Z",
   workflowRunUrl:`https://github.com/${repositoryFullName}/actions/runs/12345`,
@@ -59,6 +59,9 @@ test("validates rollout and measurement window",()=>{
   assert.throws(()=>prepareProposalFromReview(report(),{...options,timeframeDays:91}),/timeframeDays/);
 });
 
+test("refuses draft pull requests even when the AI verdict is ready",()=>assert.throws(()=>prepareProposalFromReview(report(goodReview,{pullRequest:{...report().pullRequest,draft:true}}),options),/must be confirmed as non-draft/));
+test("refuses pull requests targeting a non-default branch",()=>assert.throws(()=>prepareProposalFromReview(report(goodReview,{pullRequest:{...report().pullRequest,baseRef:"feature/branch"}}),options),/repository's default branch/));
+test("refuses missing draft or default-branch evidence",()=>assert.throws(()=>prepareProposalFromReview(report(goodReview,{pullRequest:{...report().pullRequest,draft:null}}),options),/confirmed as non-draft/));
 test("refuses a truncated report",()=>assert.throws(()=>prepareProposalFromReview(report(goodReview,{pullRequest:{...report().pullRequest,truncated:true}}),options),/diff was truncated/));
 test("refuses incomplete changed-file counts",()=>assert.throws(()=>prepareProposalFromReview(report(goodReview,{pullRequest:{...report().pullRequest,reportedChangedFileCount:2}}),options),/changed-file count is incomplete/));
 test("refuses a stale PR head commit",()=>assert.throws(()=>prepareProposalFromReview(report(),{...options,currentHeadSha:"c".repeat(40)}),/changed after review/));

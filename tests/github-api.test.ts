@@ -40,6 +40,32 @@ test("GitHub API client retries a primary rate-limit 403 and succeeds",async()=>
   assert.equal(calls,2);
   assert.deepEqual(waits,[1000]);
 });
+test("GitHub API client stops instead of retrying before a long rate-limit reset",async()=>{
+  let calls=0,waits:number[]=[];
+  const reset=Math.floor(Date.now()/1000)+3600;
+  const fake:FetchLike=async()=>{calls++;return json({message:"API rate limit exceeded"},403,{"x-ratelimit-remaining":"0","x-ratelimit-reset":String(reset)});};
+  const get=createGitHubApiClient("token",fake,async ms=>{waits.push(ms);});
+  await assert.rejects(()=>get(endpoint),(error:unknown)=>{
+   assert.ok(error instanceof GitHubApiError);
+   assert.match(error.message,/will not keep retrying/);
+   assert.match(error.message,/Retry after/);
+   return true;
+  });
+  assert.equal(calls,1);
+  assert.deepEqual(waits,[]);
+});
+test("GitHub API client stops on a secondary rate limit instead of rapid retries",async()=>{
+  let calls=0,waits:number[]=[];
+  const fake:FetchLike=async()=>{calls++;return json({message:"You have exceeded a secondary rate limit."},403);};
+  const get=createGitHubApiClient("token",fake,async ms=>{waits.push(ms);});
+  await assert.rejects(()=>get(endpoint),(error:unknown)=>{
+   assert.ok(error instanceof GitHubApiError);
+   assert.match(error.message,/will not keep retrying/);
+   return true;
+  });
+  assert.equal(calls,1);
+  assert.deepEqual(waits,[]);
+});
 test("GitHub API client retries a transient 503 within a bounded attempt count",async()=>{
   let calls=0,waits:number[]=[];
   const fake:FetchLike=async()=>++calls===1?json({message:"temporarily unavailable"},503):json({ok:true});
@@ -108,8 +134,11 @@ test("token selection uses workflow token only for the same repository",()=>{
   assert.equal(selectGitHubApiToken({workflowRepository:"owner/app",targetRepository:"OWNER/APP",workflowToken:"workflow-token",publicToken:"public-token"}),"workflow-token");
 });
 test("token selection never leaks workflow token to an external repository",()=>{
-  assert.equal(selectGitHubApiToken({workflowRepository:"owner/app",targetRepository:"Flagsmith/flagsmith",workflowToken:"workflow-token"}),undefined);
+  assert.throws(()=>selectGitHubApiToken({workflowRepository:"owner/app",targetRepository:"Flagsmith/flagsmith",workflowToken:"workflow-token"}),/PUBLIC_GITHUB_TOKEN is required/);
   assert.equal(selectGitHubApiToken({workflowRepository:"owner/app",targetRepository:"Flagsmith/flagsmith",workflowToken:"workflow-token",publicToken:"public-read-token"}),"public-read-token");
+});
+test("token selection fails closed when an external PR token is missing",()=>{
+  assert.throws(()=>selectGitHubApiToken({workflowRepository:"owner/app",targetRepository:"Flagsmith/flagsmith"}),/PUBLIC_GITHUB_TOKEN is required/);
 });
 test("token selection fails closed when same-repository PR token is missing",()=>{
   assert.throws(()=>selectGitHubApiToken({workflowRepository:"owner/app",targetRepository:"owner/app"}),/pull-requests: read/);

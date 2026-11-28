@@ -1,7 +1,9 @@
-(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl));}function getPromotionEligibility(report){
+(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
  const pr=report?.pullRequest,review=report?.review,metric=review?.metric,plan=review?.instrumentationPlan,evidence=report?.instrumentationEvidence;
  const reasons=[];
  if(pr?.truncated!==false||!Array.isArray(pr?.changedFiles)||pr.reportedChangedFileCount!==pr.changedFiles.length||!(/^[0-9a-f]{40}$/i.test(pr.headSha||""))||!(/^[0-9a-f]{40}$/i.test(pr.baseSha||"")))reasons.push("the PR review is incomplete or missing immutable commit evidence");
+ if(pr?.draft!==false)reasons.push("the source pull request is draft or its draft status is unverified");
+ if(typeof pr?.baseRef!=="string"||!pr.baseRef||typeof pr?.defaultBranch!=="string"||!pr.defaultBranch||pr.baseRef!==pr.defaultBranch)reasons.push("the source pull request does not target the verified repository default branch");
  if(review?.verdict!=="ready_for_experiment")reasons.push("the AI verdict is not ready_for_experiment");
  if(metric?.instrumentation!=="present")reasons.push("the metric event is not marked present");
  if(plan?.status!=="verified"||plan?.eventName!==metric?.eventName)reasons.push("the instrumentation plan is not verified for the exact metric event");
@@ -36,9 +38,9 @@ async function loadReport(){
   }
   return;
  }
- try{const r=await fetch("reports/latest.json?ts="+Date.now(),{cache:"no-store"});if(!r.ok)throw Error("No published review yet.");const d=await r.json(),v=d.review,expectedAt=requestedReviewAt(),expectedUrl=sessionStorage.getItem("flagpilot-review-requested-url"),reportTime=Date.parse(d.createdAt||"");const signature=JSON.stringify([d,expectedAt,expectedUrl]);latestReport=d;if(signature===lastReportSignature)return;lastReportSignature=signature;const staleReport=expectedAt>0&&( !Number.isFinite(reportTime)||reportTime<expectedAt||(expectedUrl&&d.pullRequest?.url!==expectedUrl));if(staleReport){latestReport=null;updatePromotionAvailability({eligible:false,reasons:["Waiting for the report for the newly selected pull request"]});actions.hidden=true;$("review-run-id").value="";badge.textContent="Waiting for this report";badge.className="pill";box.textContent="A newer PR review was requested. The published report is older or belongs to a different pull request, so it is hidden and cannot be promoted. Check the latest GitHub Actions run; this request has not produced a report yet.";return}latestReport=d;if(!v)throw Error("Report format is not recognised.");const source=d.instrumentationEvidence||{};const eligibility=getPromotionEligibility(d);const eligible=eligibility.eligible;updatePromotionAvailability(eligibility);badge.textContent=eligible?"Ready for promotion":v.verdict==="ready_for_experiment"?"Opportunity · instrumentation required":String(v.verdict||"review complete").replaceAll("_"," ");const pill=eligible?"green":v.verdict==="ready_for_experiment"?"amber":v.verdict==="needs_engineering_work"?"amber":"purple-pill";badge.className="pill "+pill;const list=a=>Array.isArray(a)&&a.length?a.map(x=>"<li>"+esc(x)+"</li>").join(""):"<li>None recorded.</li>";const variants=(v.variants||[]).map(x=>"<div class='report-variant'><b>"+esc(x.key)+" · "+esc(x.allocation)+"%</b><span>"+esc(x.label)+"</span></div>").join("");box.innerHTML="<div class='report-meta'><a href='"+esc(d.pullRequest.url)+"' target='_blank' rel='noreferrer'>"+esc(d.pullRequest.title||d.pullRequest.url)+" ↗</a><span>"+esc(new Date(d.createdAt).toLocaleString())+"</span></div><h3>What changed</h3><p>"+esc(v.changeSummary)+"</p><h3>Experiment opportunity</h3><p>"+esc(v.experimentOpportunity)+"</p><h3>Hypothesis</h3><blockquote>"+esc(v.hypothesis)+"</blockquote><h3>Suggested flag · "+esc(v.flag.name)+"</h3><div class='report-variants'>"+variants+"</div><h3>Metric · "+esc(v.metric.eventName)+"</h3><p>"+esc(v.metric.name)+" — "+esc(v.metric.trigger)+"</p><p><b>Instrumentation:</b> "+esc(v.metric.instrumentation)+"</p><h3>Instrumentation plan · "+esc(v.instrumentationPlan.status)+"</h3><p>"+esc(v.instrumentationPlan.recommendation)+"</p><p><b>Trigger:</b> "+esc(v.instrumentationPlan.trigger)+"</p><p><b>Properties:</b> "+esc((v.instrumentationPlan.properties||[]).join(", ")||"Not specified")+"</p><h3>Implementation plan · "+esc(v.implementationPlan.status)+"</h3><p>"+esc(v.implementationPlan.summary)+"</p><ul>"+list(v.implementationPlan.steps)+"</ul><p><b>Patch note:</b> "+esc(v.implementationPlan.patchNote)+"</p><h3>Tests to add</h3><ul>"+list(v.implementationPlan.tests)+"</ul><h3>Code locations</h3><ul>"+list((v.codeTargets||[]).map(x=>x.file+" — "+x.reason+" Suggested: "+x.suggestedChange))+"</ul><h3>Risks</h3><ul>"+list(v.risks)+"</ul><h3>Human approval questions</h3><ul>"+list(v.approvalQuestions)+"</ul><p><b>Next step:</b> "+esc(v.nextStep)+"</p><p class='report-foot'>Analysis only. This report does not edit the pull request or change Flagsmith resources.</p>";box.innerHTML+="<h3>Independent source-code check</h3><p><b>"+esc(source.status||"not available")+"</b> — "+esc(source.note||"No source evidence recorded.")+"</p><p><b>Reviewed commit:</b> <code>"+esc(source.sourceSha||"not recorded")+"</code></p><p class='report-foot'>A source-code match is not proof of event delivery. Verify actual event ingestion separately before requesting promotion.</p>";actions.hidden=false;const run=$("report-run");run.hidden=true;if(d.workflowRunUrl){const match=d.workflowRunUrl.match(/\/actions\/runs\/(\d+)$/);if(match)$("review-run-id").value=match[1]}const patch=$("patch-download");if(v.implementationPlan.patch){patch.href="data:text/plain;charset=utf-8,"+encodeURIComponent(v.implementationPlan.patch);patch.hidden=false}else patch.hidden=true}catch(e){
+ try{const r=await fetch("reports/latest.json?ts="+Date.now(),{cache:"no-store"});if(!r.ok)throw Error("No published review yet.");const d=await r.json(),v=d.review,expectedAt=requestedReviewAt(),expectedUrl=sessionStorage.getItem("flagpilot-review-requested-url"),expectedRequestId=sessionStorage.getItem("flagpilot-review-request-id"),reportTime=Date.parse(d.createdAt||"");const signature=JSON.stringify([d,expectedAt,expectedUrl,expectedRequestId]);latestReport=d;if(signature===lastReportSignature)return;lastReportSignature=signature;const staleReport=expectedReviewIsStale(expectedAt,reportTime,d.pullRequest?.url,expectedUrl,d.requestId,expectedRequestId);if(staleReport){latestReport=null;updatePromotionAvailability({eligible:false,reasons:["Waiting for the report for the newly selected pull request"]});actions.hidden=true;$("review-run-id").value="";badge.textContent="Waiting for this report";badge.className="pill";box.textContent="A newer PR review was requested. The published report is older or belongs to a different pull request, so it is hidden and cannot be promoted. Check the latest GitHub Actions run; this request has not produced a report yet.";return}latestReport=d;if(!v)throw Error("Report format is not recognised.");const source=d.instrumentationEvidence||{};const eligibility=getPromotionEligibility(d);const eligible=eligibility.eligible;updatePromotionAvailability(eligibility);badge.textContent=eligible?"Ready for promotion":v.verdict==="ready_for_experiment"?"Opportunity · instrumentation required":String(v.verdict||"review complete").replaceAll("_"," ");const pill=eligible?"green":v.verdict==="ready_for_experiment"?"amber":v.verdict==="needs_engineering_work"?"amber":"purple-pill";badge.className="pill "+pill;const list=a=>Array.isArray(a)&&a.length?a.map(x=>"<li>"+esc(x)+"</li>").join(""):"<li>None recorded.</li>";const variants=(v.variants||[]).map(x=>"<div class='report-variant'><b>"+esc(x.key)+" · "+esc(x.allocation)+"%</b><span>"+esc(x.label)+"</span></div>").join("");box.innerHTML="<div class='report-meta'><a href='"+esc(d.pullRequest.url)+"' target='_blank' rel='noreferrer'>"+esc(d.pullRequest.title||d.pullRequest.url)+" ↗</a><span>"+esc(new Date(d.createdAt).toLocaleString())+"</span><span>Draft: "+(d.pullRequest.draft===true?"Yes":d.pullRequest.draft===false?"No":"Unknown")+" · Base: "+esc(d.pullRequest.baseRef||"unknown")+" (default: "+esc(d.pullRequest.defaultBranch||"unknown")+")</span></div><h3>What changed</h3><p>"+esc(v.changeSummary)+"</p><h3>Experiment opportunity</h3><p>"+esc(v.experimentOpportunity)+"</p><h3>Hypothesis</h3><blockquote>"+esc(v.hypothesis)+"</blockquote><h3>Suggested flag · "+esc(v.flag.name)+"</h3><div class='report-variants'>"+variants+"</div><h3>Metric · "+esc(v.metric.eventName)+"</h3><p>"+esc(v.metric.name)+" — "+esc(v.metric.trigger)+"</p><p><b>Instrumentation:</b> "+esc(v.metric.instrumentation)+"</p><h3>Instrumentation plan · "+esc(v.instrumentationPlan.status)+"</h3><p>"+esc(v.instrumentationPlan.recommendation)+"</p><p><b>Trigger:</b> "+esc(v.instrumentationPlan.trigger)+"</p><p><b>Properties:</b> "+esc((v.instrumentationPlan.properties||[]).join(", ")||"Not specified")+"</p><h3>Implementation plan · "+esc(v.implementationPlan.status)+"</h3><p>"+esc(v.implementationPlan.summary)+"</p><ul>"+list(v.implementationPlan.steps)+"</ul><p><b>Patch note:</b> "+esc(v.implementationPlan.patchNote)+"</p><h3>Tests to add</h3><ul>"+list(v.implementationPlan.tests)+"</ul><h3>Code locations</h3><ul>"+list((v.codeTargets||[]).map(x=>x.file+" — "+x.reason+" Suggested: "+x.suggestedChange))+"</ul><h3>Risks</h3><ul>"+list(v.risks)+"</ul><h3>Human approval questions</h3><ul>"+list(v.approvalQuestions)+"</ul><p><b>Next step:</b> "+esc(v.nextStep)+"</p><p class='report-foot'>Analysis only. This report does not edit the pull request or change Flagsmith resources.</p>";box.innerHTML+="<h3>Independent source-code check</h3><p><b>"+esc(source.status||"not available")+"</b> — "+esc(source.note||"No source evidence recorded.")+"</p><p><b>Reviewed commit:</b> <code>"+esc(source.sourceSha||"not recorded")+"</code></p><p class='report-foot'>A source-code match is not proof of event delivery. Verify actual event ingestion separately before requesting promotion.</p>";actions.hidden=false;const run=$("report-run");run.hidden=true;if(d.workflowRunUrl){const match=d.workflowRunUrl.match(/\/actions\/runs\/(\d+)$/);if(match)$("review-run-id").value=match[1]}const patch=$("patch-download");if(v.implementationPlan.patch){patch.href="data:text/plain;charset=utf-8,"+encodeURIComponent(v.implementationPlan.patch);patch.hidden=false}else patch.hidden=true}catch(e){
   const requestedAt=requestedReviewAt(),currentTime=Date.parse(latestReport?.createdAt||"");
-  const mustHide=expectedReviewIsStale(requestedAt,currentTime,latestReport?.pullRequest?.url,sessionStorage.getItem("flagpilot-review-requested-url"));
+  const mustHide=expectedReviewIsStale(requestedAt,currentTime,latestReport?.pullRequest?.url,sessionStorage.getItem("flagpilot-review-requested-url"),latestReport?.requestId,sessionStorage.getItem("flagpilot-review-request-id"));
   if(mustHide||lastReportSignature===null){
    lastReportSignature="unavailable";
    latestReport=null;actions.hidden=true;$("review-run-id").value="";
@@ -54,7 +56,7 @@ async function loadReport(){
   if(!Number.isSafeInteger(runId)||runId<=0||!Number.isSafeInteger(Number(exp.id))||!Number.isSafeInteger(Number(a.target&&a.target.projectId)))throw Error("Provisioning result incomplete.");
   const previousRun=latestProvisioning?.run?.id;latestProvisioning=data;if(previousRun&&Number(previousRun)!==runId){$("demo-verified").checked=false;}$("provision-run-id").value=String(runId);$("start-experiment-id").value=String(exp.id);
   $("start-form").querySelector("button[type=submit]").disabled=false;
-  box.innerHTML="<b>Latest verified provisioning result</b><p>"+esc(exp.name)+" · Experiment #"+esc(exp.id)+" · "+esc(exp.status||"created")+"</p><p>Feature: <code>"+esc(feature.name||"")+"</code></p><p>Metric: <code>"+esc(metric.eventName||"")+"</code></p><p>Provisioning run #"+esc(runId)+" · Project "+esc(a.target.projectId)+"</p><small>Start approval revalidates the original artifact and live Flagsmith configuration.</small>";
+  box.innerHTML="<b>Latest verified provisioning result</b><p>"+esc(exp.name)+" · Experiment #"+esc(exp.id)+" · "+esc(exp.status||"created")+"</p><p>Feature: <code>"+esc(feature.name||"")+"</code></p><p>Metric: <code>"+esc(metric.eventName||"")+"</code></p><p>Provisioning run #"+esc(runId)+" · Project "+esc(a.target.projectId)+"</p><small>Request: "+esc(data.requestId||"legacy")+". Start approval revalidates the original artifact and live Flagsmith configuration.</small>";
   const resourceLinks=$("latest-resource-links");
   const safeUrl=value=>typeof value==="string"&&value.startsWith("https://app.flagsmith.com/")?value:null;
   const featureUrl=safeUrl(feature.url),experimentUrl=safeUrl(exp.url);
@@ -69,7 +71,8 @@ async function loadProposal(){
  try{
   const response=await fetch("data/latest-proposal.json?ts="+Date.now(),{cache:"no-store"});
   if(!response.ok)throw Error("No generated proposal is published yet.");
-  const raw=await response.json(),p=raw.proposal||raw,signature=JSON.stringify(raw);if(signature===lastProposalSignature)return;lastProposalSignature=signature;
+  const raw=await response.json(),p=raw.proposal||raw,expectedRequestId=sessionStorage.getItem("flagpilot-plan-request-id"),signature=JSON.stringify([raw,expectedRequestId]);if(signature===lastProposalSignature)return;lastProposalSignature=signature;
+  if(expectedRequestId&&raw.requestId!==expectedRequestId){box.textContent="A newer experiment request was submitted. This proposal belongs to an earlier request and is hidden until the new proposal is published.";return;}
   if(!p.experimentName||!p.featureName||!p.hypothesis||!p.metric||!p.treatment)throw Error("Proposal artifact is incomplete.");
   box.innerHTML="<b>Latest AI-generated proposal · review before approval</b><p><strong>"+esc(p.experimentName)+"</strong></p><p>"+esc(p.hypothesis)+"</p><p>Feature: <code>"+esc(p.featureName)+"</code> · Rollout: "+esc(p.rolloutPercentage)+"% · Window: "+esc(p.timeframeDays)+" days</p><div class='proposal-variants'><div><b>Control</b><span>"+esc(p.controlLabel)+" · "+esc(100-p.treatment.allocation)+"%</span></div><div><b>Treatment</b><span>"+esc(p.treatment.value)+" · "+esc(p.treatment.allocation)+"%</span></div></div><p>Metric: <code>"+esc(p.metric.eventName)+"</code> · "+esc(p.metric.name)+"</p><small>Review this proposal before approving the protected Flagsmith creation step. No resource is created by displaying this proposal.</small>";
  }catch(e){if(lastProposalSignature===null){lastProposalSignature="unavailable";box.textContent="No new proposal yet. After you submit a request, the generated proposal will appear here.";} }
@@ -96,10 +99,16 @@ function setTimelineStage(id,state,title,detail,label){
  node.querySelector("span").textContent=label;
 }
 async function updateCreationTimeline(runs){
- const candidates=runs.filter(run=>run.path===".github/workflows/plan-and-create.yml"&&run.head_branch==="main").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
- const provisionTime=Date.parse(latestProvisioning?.run?.publishedAt||latestProvisioning?.artifact?.createdAt||"");
- const newerActive=candidates.find(run=>run.status!=="completed"&&Number.isFinite(provisionTime)&&Date.parse(run.created_at)>provisionTime);
- const latestPlan=newerActive||candidates.find(run=>String(run.id)===String(latestProvisioning?.run?.id))||candidates[0];
+ const candidates=runs.filter(run=>
+  (run.path===".github/workflows/plan-and-create.yml"||run.path===".github/workflows/promote-pr-review.yml")&&run.head_branch==="main"
+ ).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+ const provisionRunId=String(latestProvisioning?.run?.id||"");
+ const provisionRun=candidates.find(run=>String(run.id)===provisionRunId);
+ const provisionRunCreatedAt=Date.parse(provisionRun?.created_at||"");
+ const newerRun=provisionRun&&Number.isFinite(provisionRunCreatedAt)
+  ?candidates.find(run=>Date.parse(run.created_at)>provisionRunCreatedAt)
+  :null;
+ const latestPlan=newerRun||provisionRun||candidates[0];
  if(!latestPlan){
   if(latestProvisioning){
    ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Validation & preflight","Human approval to create","Create feature, variation, metric and draft","Verify resources"][i],"Verified provisioning result is available.","Complete"));
@@ -111,41 +120,45 @@ async function updateCreationTimeline(runs){
   try{
    const result=await gh("/repos/"+REPO+"/actions/runs/"+latestPlan.id+"/jobs?per_page=30");
    jobs=result.jobs||[];lastCreationJobs=jobs;lastCreationJobsRunId=latestPlan.id;lastCreationJobsFetchedAt=Date.now();
-  }catch(error){
-   if(!jobs)throw error;
-  }
+  }catch(error){if(!jobs)throw error;}
  }
  const byName=name=>jobs.find(job=>job.name===name);
- const ai=byName("AI plan (no Flagsmith writes)");
+ const isPromotion=latestPlan.path===".github/workflows/promote-pr-review.yml";
+ const proposalJob=byName(isPromotion?"Verify review and prepare experiment proposal":"AI plan (no Flagsmith writes)");
  const publish=byName("Publish validated experiment proposal in FlagPilot");
- const create=byName("Create feature, metric and draft experiment");
+ const create=byName(isPromotion?"Create Flagsmith draft after human approval":"Create feature, metric and draft experiment");
  const result=byName("Publish verified provisioning result to FlagPilot");
  const status=(job,successTitle,waitingTitle,failureTitle,waitingDetail)=>{
   if(!job)return{state:"",title:waitingTitle,detail:waitingDetail,label:"Pending"};
   if(job.conclusion==="success")return{state:"done",title:successTitle,detail:"Verified in workflow Run #"+latestPlan.run_number+".",label:"Passed"};
   if(job.conclusion&&job.conclusion!=="success")return{state:"failed",title:failureTitle,detail:"Workflow reported "+job.conclusion+" in Run #"+latestPlan.run_number+".",label:job.conclusion};
-  if(job.status==="waiting")return{state:"wait",title:waitingTitle,detail:"Waiting for the protected environment approval in Run #"+latestPlan.run_number+".",label:"Awaiting"};
+  if(job.status==="waiting")return{state:"wait",title:waitingTitle,detail:"Waiting for protected human approval in Run #"+latestPlan.run_number+".",label:"Awaiting"};
   return{state:"",title:waitingTitle,detail:waitingDetail,label:job.status||"Pending"};
  };
- const first= latestPlan.status==="completed"&&latestPlan.conclusion==="success";
- setTimelineStage("stage-plan-request", "done","Request received","Experiment request captured by Run #"+latestPlan.run_number+".","Received");
- const a=status(ai,"Gemini plan generated","Gemini planning in progress","Gemini planning failed","Waiting for the structured proposal.");
+ const first=latestPlan.status==="completed"&&latestPlan.conclusion==="success";
+ setTimelineStage("stage-plan-request","done","Request received",(isPromotion?"PR promotion":"Experiment request")+" captured by Run #"+latestPlan.run_number+".","Received");
+ const a=status(
+  proposalJob,
+  isPromotion?"PR review verified & proposal prepared":"Gemini plan generated",
+  isPromotion?"Verifying PR review and preparing proposal":"Gemini planning in progress",
+  isPromotion?"PR promotion preparation failed":"Gemini planning failed",
+  isPromotion?"Waiting for complete source review, freshness checks and validated proposal.":"Waiting for the structured proposal."
+ );
  setTimelineStage("stage-plan-generated",a.state,a.title,a.detail,a.label);
  const publishState=status(publish,"Proposal validated & published","Proposal validation and publication","Proposal publication failed","Waiting for schema validation and publication to the console.");
  const preflight=(create?.steps||[]).find(step=>/read-only Flagsmith preflight/i.test(step.name||""));
  const preflightPassed=preflight?.conclusion==="success";
- const stage3Passed=publishState.label==="Passed"&&preflightPassed;
  const stage3State=publishState.state;
- const stage3Detail=publishState.label==="Passed"?"Gemini proposal passed schema validation and was published to FlagPilot in Run #"+latestPlan.run_number+".":publishState.detail;
+ const stage3Detail=publishState.label==="Passed"?"Validated experiment proposal was published to FlagPilot in Run #"+latestPlan.run_number+".":publishState.detail;
  setTimelineStage("stage-plan-published",stage3State,"Proposal validation & publication",stage3Detail,publishState.label);
  const c=status(create,"Flagsmith creation approved","Human approval to create","Flagsmith creation failed","Waiting for the protected flagsmith-create approval.");
  setTimelineStage("stage-create-approval",c.state,c.title,c.detail,c.label);
  const createStep=(create?.steps||[]).find(step=>step.name==="Provision real Flagsmith resources");
- const created= createStep?.conclusion==="success";
+ const created=createStep?.conclusion==="success";
  setTimelineStage("stage-resources-created",created?"done":createStep?.conclusion&&createStep.conclusion!=="success"?"failed":create?.status==="waiting"?"wait":"",created?"Flagsmith resources created":"Read-only preflight & resource creation",created?"Read-only preflight passed; feature, treatment, metric and draft were created and read back.":"After approval, FlagPilot checks the target before creating resources.",created?"Created":createStep?.conclusion||"Pending");
- const verified=result?.conclusion==="success"||Boolean(latestProvisioning);
+ const verified=result?.conclusion==="success"||Boolean(latestProvisioning&&String(latestProvisioning.run?.id)===String(latestPlan.id));
  setTimelineStage("stage-resources-verified",verified?"done":result?.conclusion&&result.conclusion!=="success"?"failed":"",verified?"Verify resources":"Verify resources",verified?"Management API read-back and provisioning artifact publication succeeded.":"Waiting for resource read-back and publication.",verified?"Passed":result?.conclusion||"Pending");
- if(!first&&latestProvisioning&&latestProvisioning.run?.id===latestPlan.id){
+ if(!first&&latestProvisioning&&String(latestProvisioning.run?.id)===String(latestPlan.id)){
   ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Proposal validated & published","Human approval to create","Flagsmith resources created","Verify resources"][i],"Confirmed by successful provisioning Run #"+latestPlan.run_number+".","Complete"));
  }
 }
@@ -176,9 +189,18 @@ function updateEvidence(runs,startRuns){
  box.innerHTML=rows.join("");
 }
 function relevantStartRuns(runs){
+ const experimentId=String(latestProvisioning?.artifact?.result?.experiment?.id||"");
+ const provisionRunId=String(latestProvisioning?.run?.id||"");
+ if(!experimentId||!provisionRunId)return [];
+ const expectedTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
  const since=Date.parse(latestProvisioning?.artifact?.createdAt||latestProvisioning?.run?.publishedAt||"");
- if(!Number.isFinite(since))return [];
- return runs.filter(run=>run.path===".github/workflows/start-experiment.yml"&&Date.parse(run.created_at)>=since).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
+ return runs.filter(run=>{
+  if(run.path!==".github/workflows/start-experiment.yml")return false;
+  const title=String(run.display_title||"");
+  if(title===expectedTitle)return true;
+  // Backward compatibility for runs created before run-name correlation was added.
+  return !title.startsWith("FlagPilot start · provision-")&&Number.isFinite(since)&&Date.parse(run.created_at)>=since;
+ }).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
 }
 function updateTimeline(startRuns){
  const successfulRuns=startRuns.filter(run=>run.status==="completed"&&run.conclusion==="success");
@@ -230,6 +252,63 @@ function updateStartFormState(startRuns){
  if(requestedAt)sessionStorage.removeItem(key);
  button.disabled=false;button.textContent="Request protected start approval";
 }
+async function updatePromotionRequestStatus(runs){
+ const reviewRunId=sessionStorage.getItem("flagpilot-promotion-review-run-id");
+ if(!reviewRunId)return;
+ const notice=$("promote-notice");
+ const expectedTitle="FlagPilot PR promotion · review-run #"+reviewRunId;
+ const run=runs.filter(item=>item.path===".github/workflows/promote-pr-review.yml"&&item.head_branch==="main"&&String(item.display_title||"")===expectedTitle).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+ if(!run){notice.textContent="PR promotion for review Run #"+reviewRunId+" was accepted. Waiting for GitHub Actions to register the matching workflow run…";return;}
+ const label="Run #"+String(run.run_number||run.id);
+ if(run.status!=="completed"){notice.textContent="PR promotion "+label+" is "+run.status+". FlagPilot is monitoring source verification, protected creation approval and resource read-back.";return;}
+ if(run.conclusion==="success"){notice.textContent="PR promotion "+label+" completed successfully. The validated proposal and verified Flagsmith resource IDs have been published.";return;}
+ let failure="Workflow conclusion: "+String(run.conclusion||"unknown");
+ try{
+  const data=await gh("/repos/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=30");
+  const failedJob=(data.jobs||[]).find(job=>job.conclusion==="failure"||job.conclusion==="cancelled");
+  if(failedJob){const step=(failedJob.steps||[]).find(item=>item.conclusion==="failure");failure=failedJob.name+(step?" · "+step.name:" · "+String(failedJob.conclusion));}
+ }catch(error){failure+=" · Could not retrieve job details: "+error.message;}
+ notice.textContent="PR promotion "+label+" failed: "+failure+". Open the run log: "+run.html_url+". Check whether the protected create job reached the resource-writing step before retrying; do not assume a failed workflow created no resources.";
+}
+async function updatePlanRequestStatus(runs){
+ const requestId=sessionStorage.getItem("flagpilot-plan-request-id");
+ if(!requestId||sessionStorage.getItem("flagpilot-promotion-review-run-id"))return;
+ const notice=$("notice");
+ const candidates=runs.filter(run=>run.path===".github/workflows/plan-and-create.yml"&&run.head_branch==="main"&&String(run.display_title||"").includes(requestId)).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+ const run=candidates[0];
+ if(!run){notice.textContent="Experiment request "+requestId+" was accepted. Waiting for GitHub Actions to register the matching run…";return;}
+ const label="Run #"+String(run.run_number||run.id);
+ if(run.status!=="completed"){notice.textContent="Experiment request "+label+" is "+run.status+". FlagPilot is monitoring the Gemini proposal and protected provisioning flow.";return;}
+ if(run.conclusion==="success"){notice.textContent="Experiment workflow "+label+" completed successfully. The matching proposal and latest verified provisioning result are being refreshed.";return;}
+ let failure="Workflow conclusion: "+String(run.conclusion||"unknown");
+ try{
+  const data=await gh("/repos/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=30");
+  const failedJob=(data.jobs||[]).find(job=>job.conclusion==="failure"||job.conclusion==="cancelled");
+  if(failedJob){const step=(failedJob.steps||[]).find(item=>item.conclusion==="failure");failure=failedJob.name+(step?" · "+step.name:" · "+String(failedJob.conclusion));}
+ }catch(error){failure+=" · Could not retrieve job details: "+error.message;}
+ notice.textContent="Experiment request "+label+" failed: "+failure+". Open the run log: "+run.html_url+". A failed request does not modify Flagsmith unless the protected provisioning job was approved and its creation step completed.";
+}
+async function updatePrRequestStatus(runs){
+ const requestId=sessionStorage.getItem("flagpilot-review-request-id");
+ if(!requestId)return;
+ const notice=$("pr-notice");
+ const candidates=runs.filter(run=>run.path===".github/workflows/review-pull-request.yml"&&run.head_branch==="main"&&String(run.display_title||"").includes(requestId)).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+ const run=candidates[0];
+ if(!run){notice.textContent="PR review request "+requestId+" was accepted. Waiting for GitHub Actions to register the matching run…";return;}
+ const runLabel="Run #"+String(run.run_number||run.id);
+ if(run.status!=="completed"){notice.textContent="PR review "+runLabel+" is "+run.status+". FlagPilot is monitoring Gemini's review and report publication.";return;}
+ if(run.conclusion==="success"){notice.textContent="PR review "+runLabel+" completed successfully. Loading the report for this exact request.";return;}
+ let failure="Workflow conclusion: "+String(run.conclusion||"unknown");
+ try{
+  const data=await gh("/repos/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=30");
+  const failedJob=(data.jobs||[]).find(job=>job.conclusion==="failure"||job.conclusion==="cancelled");
+  if(failedJob){
+   const step=(failedJob.steps||[]).find(item=>item.conclusion==="failure");
+   failure=failedJob.name+(step?" · "+step.name:"")+(step?"":" · "+String(failedJob.conclusion));
+  }
+ }catch(error){failure+=" · Could not retrieve job details: "+error.message;}
+ notice.textContent="PR review "+runLabel+" failed: "+failure+". Open the run log: "+run.html_url+". For an external public PR, configure PUBLIC_GITHUB_TOKEN as a fine-grained read-only token in the github-pages Environment, then submit a fresh review.";
+}
 async function refresh(){
  if(refreshBusy||!token)return;
  refreshBusy=true;
@@ -238,6 +317,7 @@ async function refresh(){
   const allowed=new Set([".github/workflows/ci.yml",".github/workflows/review-pull-request.yml",".github/workflows/promote-pr-review.yml",".github/workflows/plan-and-create.yml",".github/workflows/start-experiment.yml",".github/workflows/plan-only.yml",".github/workflows/setup-flagsmith.yml",".github/workflows/deploy-demo.yml"]);
   const runs=(data.workflow_runs||[]).filter(run=>allowed.has(run.path)&&run.head_branch==="main");
   const visibleRuns=runs.slice(0,15);
+  await Promise.all([updatePrRequestStatus(runs),updatePlanRequestStatus(runs),updatePromotionRequestStatus(runs)]);
   await Promise.all([loadReport(),loadProposal(),loadProvisioning()]);
   await updateCreationTimeline(runs);
   const startRuns=relevantStartRuns(runs);
@@ -252,7 +332,7 @@ async function refresh(){
     try{const jobs=await gh("/repos/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=20");const current=(jobs.jobs||[]).find(job=>job.status==="in_progress"||job.status==="queued"||job.status==="waiting");if(current)jobText=current.name+" · "+current.status;}
     catch(error){if(!jobText)jobText="Workflow is running";}
    }
-   const label=run.path.includes("/ci.yml")?"Main CI":run.path.includes("review-pull-request")?"AI engineering review":run.path.includes("promote-pr-review")?"Create draft from PR review":run.path.includes("start-experiment")?"Start verified experiment":run.path.includes("plan-and-create")?"Plan and create experiment":run.path.includes("plan-only")?"Generate AI proposal":run.path.includes("setup-flagsmith")?"Set up Flagsmith":"Deploy FlagPilot console";
+   const label=run.path.includes("/ci.yml")?"Main CI":run.path.includes("review-pull-request")?"AI engineering review":run.path.includes("promote-pr-review")?"PR promotion · Create draft":run.path.includes("start-experiment")?"Start verified experiment":run.path.includes("plan-and-create")?"Plan and create experiment":run.path.includes("plan-only")?"Generate AI proposal":run.path.includes("setup-flagsmith")?"Set up Flagsmith":"Deploy FlagPilot console";
    const duplicate=duplicateStart&&run.id===duplicateStart.id;
    const state=duplicate?"Duplicate request · earlier start succeeded":run.status==="completed"?(run.conclusion==="success"?"Completed successfully":"Completed · "+String(run.conclusion||"unknown")):pending.length?"Waiting for protected approval":run.status;
    const approvals=pending.map(item=>{
@@ -297,7 +377,7 @@ live.addEventListener("click",async event=>{
   liveFeedback.textContent="Approval failed: "+error.message+". Check Actions read/write and Deployments write permissions, and confirm this account is an eligible environment reviewer.";
  }
 });
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}$("pr-form").addEventListener("submit",async e=>{e.preventDefault();const value=$("pr-url").value.trim();if(!token){$("pr-notice").textContent="Connect GitHub first. The PR review request has not been sent.";return}const b=$("pr-form").querySelector("button");b.disabled=true;b.textContent="Submitting PR for analysis…";const requestedAt=Date.now();sessionStorage.setItem("flagpilot-review-requested-at",String(requestedAt));sessionStorage.setItem("flagpilot-review-requested-url",value.replace(/\/+$/,""));latestReport=null;updatePromotionAvailability({eligible:false,reasons:["Waiting for the newly requested PR review"]});try{await gh("/repos/"+REPO+"/actions/workflows/review-pull-request.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{pull_request_url:value}})});$("pr-notice").textContent="PR analysis submitted. FlagPilot is monitoring Gemini’s engineering review here. The report and any protected approval will appear in this console; you do not need to open GitHub Actions.";startMonitoring();await refresh()}catch(err){sessionStorage.removeItem("flagpilot-review-requested-at");sessionStorage.removeItem("flagpilot-review-requested-url");$("pr-notice").textContent=err.message}finally{b.disabled=false;b.textContent="✦ Analyse this PR"}});request.addEventListener("input",()=>count.textContent=request.value.length+" / 2000");count.textContent=request.value.length+" / 2000";form.addEventListener("submit",async e=>{e.preventDefault();if(!token){notice.textContent="Connect GitHub first. Your request has not been sent.";return}const b=form.querySelector("button");b.disabled=true;b.textContent="Submitting…";try{await gh("/repos/"+REPO+"/actions/workflows/plan-and-create.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{experiment_request:request.value.trim()}})});notice.textContent="Request submitted. FlagPilot will show the validated proposal and protected flagsmith-create approval here. You do not need to open GitHub Actions.";startMonitoring();await refresh()}catch(err){notice.textContent=err.message}finally{b.disabled=false;b.textContent="✦ Generate AI proposal"}});$("promote-form").addEventListener("submit",async e=>{e.preventDefault();if(!token){$("promote-notice").textContent="Connect GitHub first. No workflow was submitted.";return}const eligibility=getPromotionEligibility(latestReport);if(!eligibility.eligible){updatePromotionAvailability(eligibility);$("promote-notice").textContent="No workflow was submitted because this PR review is not eligible for promotion.";return}if(!$("promotion-confirm").checked){$("promote-notice").textContent="Confirm the verified event delivery and review authorization before requesting draft creation.";return}const report=latestReport,review=report.review,metric=review.metric;const runId=$("review-run-id").value.trim(),rollout=$("promote-rollout").value,days=$("promote-days").value;if(!/^[1-9][0-9]*$/.test(runId)||Number(rollout)<1||Number(rollout)>100||Number(days)<1||Number(days)>90){$("promote-notice").textContent="Enter a valid run ID, rollout from 1–100%, and measurement window from 1–90 days.";return}const b=$("promote-form").querySelector("button");b.disabled=true;b.textContent="Submitting protected promotion request…";try{await gh("/repos/"+REPO+"/actions/workflows/promote-pr-review.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{review_run_id:runId,rollout_percentage:rollout,timeframe_days:days,confirm_event_delivery:"true",confirm_provision:"true"}})});$("promote-notice").textContent="Draft-creation request submitted. FlagPilot is monitoring review verification and will show the protected flagsmith-create approval here. No experiment has been started.";startMonitoring();await refresh()}catch(err){$("promote-notice").textContent="Promotion request failed: "+err.message}finally{b.disabled=false;b.textContent="Request protected Flagsmith draft creation"}});$("refresh").addEventListener("click",async()=>{const button=$("refresh"),label=button.textContent;button.disabled=true;button.textContent="Refreshing…";try{await refresh();}finally{button.disabled=false;button.textContent=label;}});$("start-form").addEventListener("submit",async e=>{
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}$("pr-form").addEventListener("submit",async e=>{e.preventDefault();const value=$("pr-url").value.trim();if(!token){$("pr-notice").textContent="Connect GitHub first. The PR review request has not been sent.";return}const b=$("pr-form").querySelector("button");b.disabled=true;b.textContent="Submitting PR for analysis…";const requestedAt=Date.now(),requestId=crypto.randomUUID();sessionStorage.removeItem("flagpilot-promotion-review-run-id");sessionStorage.setItem("flagpilot-review-requested-at",String(requestedAt));sessionStorage.setItem("flagpilot-review-requested-url",value.replace(/\/+$/,""));sessionStorage.setItem("flagpilot-review-request-id",requestId);latestReport=null;lastReportSignature=null;updatePromotionAvailability({eligible:false,reasons:["Waiting for the newly requested PR review"]});try{await gh("/repos/"+REPO+"/actions/workflows/review-pull-request.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{pull_request_url:value,request_id:requestId}})});$("pr-notice").textContent="PR analysis request "+requestId+" accepted. FlagPilot is waiting for the matching GitHub Actions run and report.";startMonitoring();await refresh()}catch(err){sessionStorage.removeItem("flagpilot-review-requested-at");sessionStorage.removeItem("flagpilot-review-requested-url");sessionStorage.removeItem("flagpilot-review-request-id");$("pr-notice").textContent=err.message}finally{b.disabled=false;b.textContent="✦ Analyse this PR"}});request.addEventListener("input",()=>count.textContent=request.value.length+" / 2000");count.textContent=request.value.length+" / 2000";form.addEventListener("submit",async e=>{e.preventDefault();if(!token){notice.textContent="Connect GitHub first. Your request has not been sent.";return}const b=form.querySelector("button"),requestId=crypto.randomUUID();sessionStorage.removeItem("flagpilot-promotion-review-run-id");b.disabled=true;b.textContent="Submitting…";sessionStorage.setItem("flagpilot-plan-request-id",requestId);lastProposalSignature=null;try{await gh("/repos/"+REPO+"/actions/workflows/plan-and-create.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{experiment_request:request.value.trim(),request_id:requestId}})});notice.textContent="Experiment request "+requestId+" submitted. FlagPilot is waiting for its matching proposal and protected flagsmith-create approval.";startMonitoring();await refresh()}catch(err){sessionStorage.removeItem("flagpilot-plan-request-id");notice.textContent=err.message}finally{b.disabled=false;b.textContent="✦ Generate AI proposal"}});$("promote-form").addEventListener("submit",async e=>{e.preventDefault();if(!token){$("promote-notice").textContent="Connect GitHub first. No workflow was submitted.";return}const eligibility=getPromotionEligibility(latestReport);if(!eligibility.eligible){updatePromotionAvailability(eligibility);$("promote-notice").textContent="No workflow was submitted because this PR review is not eligible for promotion.";return}if(!$("promotion-confirm").checked){$("promote-notice").textContent="Confirm the verified event delivery and review authorization before requesting draft creation.";return}const report=latestReport,review=report.review,metric=review.metric;const runId=$("review-run-id").value.trim(),rollout=$("promote-rollout").value,days=$("promote-days").value;sessionStorage.setItem("flagpilot-promotion-review-run-id",runId);if(!/^[1-9][0-9]*$/.test(runId)||Number(rollout)<1||Number(rollout)>100||Number(days)<1||Number(days)>90){$("promote-notice").textContent="Enter a valid run ID, rollout from 1–100%, and measurement window from 1–90 days.";return}const b=$("promote-form").querySelector("button");b.disabled=true;b.textContent="Submitting protected promotion request…";try{await gh("/repos/"+REPO+"/actions/workflows/promote-pr-review.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{review_run_id:runId,rollout_percentage:rollout,timeframe_days:days,confirm_event_delivery:"true",confirm_provision:"true"}})});$("promote-notice").textContent="Draft-creation request submitted. FlagPilot is monitoring review verification and will show the protected flagsmith-create approval here. No experiment has been started.";startMonitoring();await refresh()}catch(err){sessionStorage.removeItem("flagpilot-promotion-review-run-id");$("promote-notice").textContent="Promotion request failed: "+err.message}finally{b.disabled=false;b.textContent="Request protected Flagsmith draft creation"}});$("refresh").addEventListener("click",async()=>{const button=$("refresh"),label=button.textContent;button.disabled=true;button.textContent="Refreshing…";try{await refresh();}finally{button.disabled=false;button.textContent=label;}});$("start-form").addEventListener("submit",async e=>{
  e.preventDefault();
  const startNotice=$("start-notice"),button=$("start-form").querySelector("button[type=submit]");
  if(!token){startNotice.textContent="Connect GitHub before requesting experiment start. No workflow was submitted.";return;}
@@ -313,7 +393,8 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
  try{
   const data=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
   const since=Date.parse(latestProvisioning.artifact.createdAt||latestProvisioning.run.publishedAt||"");
-  const existing=(data.workflow_runs||[]).filter(run=>run.path===".github/workflows/start-experiment.yml"&&run.head_branch==="main"&&Number.isFinite(since)&&Date.parse(run.created_at)>=since);
+  const expectedTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
+  const existing=(data.workflow_runs||[]).filter(run=>run.path===".github/workflows/start-experiment.yml"&&run.head_branch==="main"&&(String(run.display_title||"")===expectedTitle||(!String(run.display_title||"").startsWith("FlagPilot start · provision-")&&Number.isFinite(since)&&Date.parse(run.created_at)>=since)));
   const completed=existing.find(run=>run.status==="completed"&&run.conclusion==="success");
   const active=existing.find(run=>run.status!=="completed");
   if(completed){startNotice.textContent="Experiment #"+experimentId+" is already running (verified by start Run #"+completed.run_number+"). No second start request was sent.";button.textContent="Experiment already running";return;}

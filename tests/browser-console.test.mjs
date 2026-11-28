@@ -7,17 +7,18 @@ import {chromium} from "playwright";
 const root=resolve("demo");
 const sha="a".repeat(40);
 const report={
- pullRequest:{url:"https://github.com/example/app/pull/12",title:"Example checkout change",changedFiles:["src/checkout.ts"],reportedChangedFileCount:1,truncated:false,headSha:sha,baseSha:"b".repeat(40)},
+ pullRequest:{url:"https://github.com/example/app/pull/12",title:"Example checkout change",changedFiles:["src/checkout.ts"],reportedChangedFileCount:1,truncated:false,headSha:sha,baseSha:"b".repeat(40),draft:false,baseRef:"main",defaultBranch:"main"},
  review:{verdict:"ready_for_experiment",changeSummary:"A button label changed.",experimentOpportunity:"Test the copy.",hypothesis:"Clearer copy increases completed checkout.",flag:{name:"checkout_copy",purpose:"Choose checkout copy.",safeDefault:"control"},variants:[{key:"control",label:"Continue",allocation:50},{key:"treatment",label:"Review order",allocation:50}],metric:{name:"Checkout complete",eventName:"checkout_completed",trigger:"Successful checkout.",instrumentation:"present"},instrumentationPlan:{status:"verified",eventName:"checkout_completed",trigger:"Checkout success.",properties:[],recommendation:"Reuse event."},implementationPlan:{status:"manual_review_required",summary:"Manual review.",steps:[],tests:[],patch:"",patchNote:"Manual review."},codeTargets:[{file:"src/checkout.ts",reason:"Button.",suggestedChange:"Use a flag."}],risks:[],approvalQuestions:[],manualStepsSaved:1,nextStep:"Review."},
  instrumentationEvidence:{status:"flagsmith_sdk_call_found",eventName:"checkout_completed",sourceSha:sha,scannedFiles:1,failedFiles:[],eventLiteralFound:true,trackingCallFound:true,matches:[{file:"src/checkout.ts",line:20,api:"trackEvent",sdk:"@flagsmith/flagsmith",receiver:"flagsmith"}],note:"Source match only."},
  createdAt:"2026-11-27T00:00:00.000Z",workflowRunUrl:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/12345"
 };
 const provisioning={run:{id:45912345678},artifact:{target:{projectId:55341},result:{feature:{id:305244,name:"fp_checkout"},metric:{id:589,eventName:"checkout_completed"},experiment:{id:596,name:"Checkout test",status:"created"}}}};
-async function fixtureServer(reportData=report,provisioningData=provisioning){
+async function fixtureServer(reportData=report,provisioningData=provisioning,proposalData=null){
  const server=createServer(async(req,res)=>{
   const path=new URL(req.url,"http://localhost").pathname;
   if(path==="/reports/latest.json"){res.writeHead(200,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify(reportData));return;}
   if(path==="/data/latest-provisioning.json"){res.writeHead(200,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify(provisioningData));return;}
+  if(path==="/data/latest-proposal.json"){if(!proposalData){res.writeHead(404);res.end("not found");return;}res.writeHead(200,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify(proposalData));return;}
   const file=path==="/"?"index.html":path.slice(1);
   try{const data=await readFile(resolve(root,file));const type=extname(file)===".js"?"text/javascript":extname(file)===".css"?"text/css":"text/html";res.writeHead(200,{"content-type":type});res.end(data);}catch{res.writeHead(404);res.end("not found");}
  });
@@ -125,7 +126,9 @@ test("dashboard blocks missing metric, incomplete AI evidence, and inapplicable 
    ()=>{badReport.review.codeTargets=[];},
    ()=>{badReport.review.implementationPlan.status="not_applicable";},
    ()=>{badReport.instrumentationEvidence.eventName="different_event";},
-   ()=>{badReport.pullRequest.reportedChangedFileCount=2;}
+   ()=>{badReport.pullRequest.reportedChangedFileCount=2;},
+   ()=>{badReport.pullRequest.draft=true;},
+   ()=>{badReport.pullRequest.baseRef="feature/dropdown-menu";}
   ];
   for(const mutate of cases){
    mutate();await page.goto(url);
@@ -741,5 +744,310 @@ test("warehouse diagnostic returns to the embedded live store, not the control-p
   await page.locator("#conversion-button").waitFor();
   assert.equal(await page.locator("#live-demo-frame").count(),0);
   assert.equal(await page.locator(".sidebar").count(),0);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("dashboard reports the exact failed PR run and failed step instead of leaving a submitted status",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","fake-token");
+   sessionStorage.setItem("flagpilot-review-requested-at",String(Date.parse("2026-11-26T12:00:00.000Z")));
+   sessionStorage.setItem("flagpilot-review-requested-url","https://github.com/example/app/pull/12");
+   sessionStorage.setItem("flagpilot-review-request-id","request-123");
+  });
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46178844996,run_number:10,path:".github/workflows/review-pull-request.yml",
+     display_title:"FlagPilot PR review · request-123",head_branch:"main",status:"completed",conclusion:"failure",
+     created_at:"2026-11-29T00:00:00Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46178844996"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46178844996/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"AI code review and experiment design",conclusion:"failure",
+     steps:[{name:"Analyse PR diff with Gemini",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText(/PR review Run #10 failed/).waitFor();
+  const notice=await page.locator("#pr-notice").innerText();
+  assert.match(notice,/Analyse PR diff with Gemini/);
+  assert.match(notice,/PUBLIC_GITHUB_TOKEN/);
+  assert.match(notice,/actions\/runs\/46178844996/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("dashboard hides a report whose request ID does not match the latest submitted PR review",async()=>{
+ const oldReport=structuredClone(report);oldReport.requestId="previous-request";
+ const {server,url}=await fixtureServer(oldReport);const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-review-requested-at",String(Date.parse("2026-11-26T12:00:00.000Z")));
+   sessionStorage.setItem("flagpilot-review-requested-url","https://github.com/example/app/pull/12");
+   sessionStorage.setItem("flagpilot-review-request-id","current-request");
+  });
+  await page.goto(url);
+  await page.getByText(/A newer PR review was requested/).waitFor();
+  assert.equal(await page.locator("#report-actions").isHidden(),true);
+  assert.equal(await page.locator("#review-run-id").inputValue(),"");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("dashboard displays the failure from the matching experiment planning run",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","fake-token");
+   sessionStorage.setItem("flagpilot-plan-request-id","plan-request-456");
+  });
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46180000001,run_number:24,path:".github/workflows/plan-and-create.yml",
+     display_title:"FlagPilot experiment request · plan-request-456",head_branch:"main",
+     status:"completed",conclusion:"failure",created_at:"2026-11-29T00:30:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000001"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000001/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"AI plan (no Flagsmith writes)",conclusion:"failure",
+     steps:[{name:"Generate structured experiment proposal",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText(/Experiment request Run #24 failed/).waitFor();
+  const notice=await page.locator("#notice").innerText();
+  assert.match(notice,/Generate structured experiment proposal/);
+  assert.match(notice,/actions\/runs\/46180000001/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("dashboard hides an older proposal when a different experiment request is active",async()=>{
+ const proposalData={requestId:"older-request",proposal:{experimentName:"Old proposal",featureName:"fp_old",hypothesis:"A stale hypothesis.",controlLabel:"Control",treatment:{value:"Treatment",allocation:50},rolloutPercentage:10,timeframeDays:7,metric:{eventName:"old_event",name:"Old metric"}}};
+ const {server,url}=await fixtureServer(report,provisioning,proposalData);const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-plan-request-id","current-request"));
+  await page.goto(url);
+  await page.getByText(/A newer experiment request was submitted/).waitFor();
+  assert.doesNotMatch(await page.locator("#latest-proposal").innerText(),/Old proposal/);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("dashboard does not attribute an older provisioning artifact to a newer failed proposal run",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46180000002,run_number:25,path:".github/workflows/plan-and-create.yml",head_branch:"main",
+     status:"completed",conclusion:"failure",created_at:"2026-11-29T00:40:00Z",display_title:"FlagPilot experiment request · failed-new-plan"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000002/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"AI plan (no Flagsmith writes)",conclusion:"failure",steps:[{name:"Generate structured experiment proposal",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#stage-resources-verified span")?.textContent==="Pending");
+  assert.equal(await page.locator("#stage-resources-verified span").innerText(),"Pending");
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("dashboard reports the exact failed PR-promotion stage against the review run",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","fake-token");
+   sessionStorage.setItem("flagpilot-promotion-review-run-id","46169935034");
+   sessionStorage.setItem("flagpilot-plan-request-id","12345");
+  });
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46180000003,run_number:26,path:".github/workflows/promote-pr-review.yml",
+     display_title:"FlagPilot PR promotion · review-run #46169935034",
+     head_branch:"main",status:"completed",conclusion:"failure",created_at:"2026-11-29T00:50:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000003"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000003/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"Create Flagsmith draft after human approval",conclusion:"failure",
+     steps:[{name:"Recheck source PR after approval and immediately before provisioning",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText(/PR promotion Run #26 failed/).waitFor();
+  const notice=await page.locator("#promote-notice").innerText();
+  assert.match(notice,/Recheck source PR after approval and immediately before provisioning/);
+  assert.match(notice,/actions\/runs\/46180000003/);
+  assert.match(notice,/do not assume a failed workflow created no resources/);
+  assert.doesNotMatch(await page.locator("#notice").innerText(),/waiting for GitHub Actions to register the matching run/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("execution timeline maps PR promotion preparation and protected creation jobs",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46180000004,run_number:27,path:".github/workflows/promote-pr-review.yml",
+     display_title:"FlagPilot PR promotion · review-run #46169935034",
+     head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T00:55:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000004"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000004/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[
+     {name:"Verify review and prepare experiment proposal",status:"completed",conclusion:"success",steps:[]},
+     {name:"Publish validated experiment proposal in FlagPilot",status:"completed",conclusion:"success",steps:[]},
+     {name:"Create Flagsmith draft after human approval",status:"completed",conclusion:"success",steps:[
+      {name:"Read-only Flagsmith preflight",conclusion:"success"},
+      {name:"Provision real Flagsmith resources",conclusion:"success"}
+     ]},
+     {name:"Publish verified provisioning result to FlagPilot",status:"completed",conclusion:"success",steps:[]}
+    ]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#stage-resources-verified span")?.textContent==="Passed");
+  assert.equal(await page.locator("#stage-plan-generated span").innerText(),"Passed");
+  assert.equal(await page.locator("#stage-plan-published span").innerText(),"Passed");
+  assert.equal(await page.locator("#stage-create-approval span").innerText(),"Passed");
+  assert.equal(await page.locator("#stage-resources-created span").innerText(),"Created");
+  assert.equal(await page.locator("#stage-resources-verified span").innerText(),"Passed");
+  assert.match(await page.locator("#live-status").innerText(),/PR promotion · Create draft/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("dashboard matches PR-promotion runs by reviewed run ID and shows the failing step",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","fake-token");
+   sessionStorage.setItem("flagpilot-review-requested-at",String(Date.parse("2026-11-26T12:00:00.000Z")));
+   sessionStorage.setItem("flagpilot-review-requested-url","https://github.com/example/app/pull/12");
+   sessionStorage.setItem("flagpilot-promotion-review-run-id","12345");
+  });
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46183000001,run_number:300,path:".github/workflows/promote-pr-review.yml",
+     display_title:"FlagPilot PR promotion · review-run #12345",head_branch:"main",
+     status:"completed",conclusion:"failure",created_at:"2026-11-29T01:00:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46183000001"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46183000001/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"Verify review and prepare experiment proposal",conclusion:"failure",
+     steps:[{name:"Convert eligible review to validated proposal",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText(/PR promotion Run #300 failed/).waitFor();
+  const notice=await page.locator("#promote-notice").innerText();
+  assert.match(notice,/Convert eligible review to validated proposal/);
+  assert.match(notice,/actions\/runs\/46183000001/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("timeline prefers a newer failed PR promotion over an older successful provisioning run",async()=>{
+ const oldProvisioning={...provisioning,run:{id:45912345678,publishedAt:"2026-11-29T00:55:00.000Z"}};
+ const {server,url}=await fixtureServer(report,oldProvisioning);const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:46180000005,run_number:28,path:".github/workflows/promote-pr-review.yml",display_title:"FlagPilot PR promotion · review-run #12345",head_branch:"main",status:"completed",conclusion:"failure",created_at:"2026-11-29T00:50:00.000Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000005"},
+     {id:45912345678,run_number:19,path:".github/workflows/plan-and-create.yml",display_title:"FlagPilot experiment request · older-success",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T00:20:00.000Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/45912345678"}
+    ]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000005/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"Verify review and prepare experiment proposal",status:"completed",conclusion:"failure",steps:[]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#stage-plan-generated span")?.textContent==="failure");
+  assert.equal(await page.locator("#stage-plan-generated span").innerText(),"failure");
+  assert.match(await page.locator("#stage-plan-generated").innerText(),/PR promotion preparation failed/);
+  assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });

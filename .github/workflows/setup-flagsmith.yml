@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flagpilot-environment-setup-${{ github.ref }}
+  group: flagpilot-flagsmith-writes-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   setup:

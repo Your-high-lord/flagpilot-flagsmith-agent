@@ -14,16 +14,20 @@ const token=selectGitHubApiToken({
   workflowToken:process.env.GITHUB_TOKEN,
   publicToken:process.env.PUBLIC_GITHUB_TOKEN
 });
-if(!token)console.warn("Reviewing an external public repository without credentials. GitHub's unauthenticated API rate limit is low; configure PUBLIC_GITHUB_TOKEN as a fine-grained read-only token for the target repository if rate-limited.");
+const requestId=process.env.REQUEST_ID?.trim()||"manual";
+if(!/^[A-Za-z0-9._-]{1,80}$/.test(requestId))throw new Error("REQUEST_ID must contain only letters, numbers, dots, underscores or hyphens.");
 const base=`https://api.github.com/repos/${target.owner}/${target.repo}/pulls/${target.number}`;
 const githubGet=createGitHubApiClient(token);
+type Repository={default_branch?:string};
 type PullRequest={
-  title?:string;body?:string|null;html_url?:string;state?:string;
+  title?:string;body?:string|null;html_url?:string;state?:string;draft?:boolean;
   head?:{ref?:string;sha?:string};base?:{ref?:string;sha?:string};
   changed_files?:number;
 };
 type ChangedFile={filename?:string;patch?:string;status?:string;additions?:number;deletions?:number};
 
+const repository=await githubGet<Repository>(`https://api.github.com/repos/${target.owner}/${target.repo}`);
+if(!repository.default_branch)throw new Error("GitHub did not return the target repository's default branch.");
 const pr=await githubGet<PullRequest>(base);
 if(pr.state!=="open")throw new Error("This pull request is not open. Review an open PR so the base/head context is current.");
 if(!pr.head?.sha||!pr.base?.sha)throw new Error("GitHub did not return both PR head and base commit SHAs.");
@@ -95,9 +99,13 @@ const report={
   pullRequest:{
     url:target.url,title:pr.title??"",changedFiles,
     reportedChangedFileCount:reportedCount,truncated,
-    headSha:pr.head.sha,baseSha:pr.base.sha
+    headSha:pr.head.sha,baseSha:pr.base.sha,
+    draft:typeof pr.draft==="boolean"?pr.draft:null,
+    baseRef:pr.base.ref??"",
+    defaultBranch:repository.default_branch
   },
   review,instrumentationEvidence,sourceScanWarnings,
+  requestId,
   createdAt:new Date().toISOString(),
   workflowRunUrl:process.env.GITHUB_SERVER_URL&&process.env.GITHUB_REPOSITORY&&process.env.GITHUB_RUN_ID
     ?`${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
@@ -110,6 +118,8 @@ const lines=[
   `**Pull request:** [${target.owner}/${target.repo} #${target.number}](${target.url})`,
   `**Files analysed:** ${changedFiles.length} / ${reportedCount}`,
   `**Completeness:** ${truncated?"INCOMPLETE — promotion is blocked":"Complete"}`,
+  `**Draft PR:** ${pr.draft===true?"Yes — promotion blocked":pr.draft===false?"No":"Unknown — promotion blocked"}`,
+  `**Base branch:** ${pr.base?.ref??"unknown"} (default: ${repository.default_branch})`,
   `**Agent verdict:** ${review.verdict}`,"",
   `### What changed\n${review.changeSummary}`,
   `### Experiment opportunity\n${review.experimentOpportunity}`,

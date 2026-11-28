@@ -16,19 +16,20 @@ export class GitHubApiError extends Error {
 const API_ORIGIN="https://api.github.com";
 const RETRYABLE_STATUS=new Set([408,425,429,500,502,503,504]);
 const MAX_ATTEMPTS=3;
-const MAX_RETRY_DELAY_MS=15_000;
+const MAX_AUTOMATIC_RETRY_DELAY_MS=15_000;
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-function retryDelay(response:Response,attempt:number):number{
+function retryDelay(response:Response,attempt:number,body:string):number{
   const retryAfter=response.headers.get("retry-after");
   if(retryAfter){
     const seconds=Number(retryAfter);
-    if(Number.isFinite(seconds)&&seconds>=0)return Math.min(seconds*1000,MAX_RETRY_DELAY_MS);
+    if(Number.isFinite(seconds)&&seconds>=0)return seconds*1000;
     const date=Date.parse(retryAfter);
-    if(Number.isFinite(date))return Math.min(Math.max(0,date-Date.now()),MAX_RETRY_DELAY_MS);
+    if(Number.isFinite(date))return Math.max(0,date-Date.now());
   }
+  if(response.status===403&&/secondary rate limit|abuse detection/i.test(body))return 60_000;
   const reset=Number(response.headers.get("x-ratelimit-reset"));
   if(response.headers.get("x-ratelimit-remaining")==="0"&&Number.isFinite(reset)&&reset>0)
-    return Math.min(Math.max(0,reset*1000-Date.now()),MAX_RETRY_DELAY_MS);
+    return Math.max(0,reset*1000-Date.now());
   return Math.min(500*2**(attempt-1),4000);
 }
 function isRateLimit(response:Response,body:string):boolean{
@@ -79,7 +80,15 @@ export function createGitHubApiClient(
       const rateLimited=isRateLimit(response,body);
       const retryable=rateLimited||RETRYABLE_STATUS.has(response.status);
       if(retryable&&attempt<MAX_ATTEMPTS){
-        await sleepImpl(retryDelay(response,attempt));
+        const waitMs=retryDelay(response,attempt,body);
+        if(rateLimited&&waitMs>MAX_AUTOMATIC_RETRY_DELAY_MS){
+          const retryAt=new Date(Date.now()+waitMs).toISOString();
+          throw new GitHubApiError(
+            `GitHub API rate limit exhausted for ${resource}. FlagPilot will not keep retrying before GitHub's reset window. Retry after ${retryAt}. Configure PUBLIC_GITHUB_TOKEN as a fine-grained, read-only token for the target public repository and try again.`,
+            response.status,resource,true
+          );
+        }
+        await sleepImpl(waitMs);
         continue;
       }
       if(rateLimited){
@@ -117,7 +126,9 @@ export function selectGitHubApiToken(input:{
     return token;
   }
   // A workflow GITHUB_TOKEN is scoped to its own repository; never reuse it for an external PR.
-  return input.publicToken?.trim()||undefined;
+  const publicToken=input.publicToken?.trim();
+  if(!publicToken)throw new Error("PUBLIC_GITHUB_TOKEN is required for external public pull requests. Configure a fine-grained token restricted to the target repository with Metadata: read-only and Pull requests: read.");
+  return publicToken;
 }
 
 export async function fetchPublicSourceFile(
