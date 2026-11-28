@@ -1045,7 +1045,7 @@ test("timeline prefers a newer failed PR promotion over an older successful prov
   await page.goto(url);
   await page.waitForFunction(()=>document.querySelector("#stage-plan-generated span")?.textContent==="failure");
   assert.equal(await page.locator("#stage-plan-generated span").innerText(),"failure");
-  assert.match(await page.locator("#stage-plan-generated").innerText(),/PR review verified & proposal prepared/);
+  assert.match(await page.locator("#stage-plan-generated").innerText(),/PR promotion preparation failed/);
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
