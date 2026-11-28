@@ -66,8 +66,8 @@ test("dashboard submits a fully eligible authenticated promotion with explicit c
   assert.equal(await page.locator("#promote-form input[type=checkbox]").count(),1,"promotion UI must contain exactly one checkbox");
   assert.equal(await page.locator("#promotion-confirm").count(),1);
   assert.equal(await page.locator("#promote-form #delivery-verified, #promote-form #promote-confirm").count(),0,"legacy separate confirmation checkboxes must be absent");
-  assert.match(await page.locator("#promote-form").innerText(),/independently tested.*exact conversion event reached Flagsmith/s);
-  assert.match(await page.locator("#promote-form").innerText(),/reviewed the complete PR report and authorize/s);
+  assert.match(await page.locator("#promote-form").innerText(),/reviewed the complete PR report and authorize FlagPilot to request a draft experiment/);
+  assert.doesNotMatch(await page.locator("#promote-form").innerText(),/exact conversion event reached Flagsmith/);
   await page.getByRole("button",{name:"Connect GitHub"}).click();
   await page.locator("#token").fill("github_pat_test_only");
   await page.locator("#save-token").click();
@@ -75,8 +75,8 @@ test("dashboard submits a fully eligible authenticated promotion with explicit c
   await page.locator("#promote-form button").click();
   await page.getByText(/request submitted/i).waitFor();
   assert.equal(dispatchBody?.inputs?.review_run_id,"12345");
-  assert.equal(dispatchBody?.inputs?.confirm_event_delivery,"true");
   assert.equal(dispatchBody?.inputs?.confirm_provision,"true");
+  assert.equal(Object.hasOwn(dispatchBody?.inputs||{},"confirm_event_delivery"),false,"conversion delivery cannot be required before the experiment starts");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 test("dashboard blocks promotion when deterministic source evidence is missing",async()=>{
@@ -224,7 +224,7 @@ test("integration status cards never overlap copy or overflow at desktop, tablet
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
-test("controlled store demo sends the exact fixed synthetic conversion event only after enrollment",async()=>{
+test("controlled store demo sends the exact provisioned synthetic conversion event only after enrollment",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
@@ -240,16 +240,16 @@ test("controlled store demo sends the exact fixed synthetic conversion event onl
   });
   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
   await page.goto(new URL("store.html",url).href);
-  assert.equal(await page.locator("#event-name").inputValue(),"demo_signup_completed");
+  assert.equal(await page.locator("#event-name").inputValue(),"checkout_completed");
   assert.equal(await page.locator("#event-name").isEditable(),false);
   await page.locator("#environment-key").fill("public-development-sdk-key");
   await page.locator("#connect-form button[type=submit]").click();
   await page.getByText("ENROLLED",{exact:true}).waitFor();
   assert.equal(await page.locator("#connection-badge").innerText(),"ENROLLED");
   await page.locator("#conversion-button").click();
-  await page.getByText("One synthetic conversion attempt 'demo_signup_completed' was flushed").waitFor();
+  await page.getByText("One synthetic conversion attempt 'checkout_completed' was flushed").waitFor();
   const calls=await page.evaluate(()=>window.__flagpilotSdkCalls);
-  assert.deepEqual(calls.find(call=>call[0]==="trackEvent"),["trackEvent","demo_signup_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]);
+  assert.deepEqual(calls.find(call=>call[0]==="trackEvent"),["trackEvent","checkout_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]);
   assert.ok(calls.some(call=>call[0]==="flushEvents"));
   assert.equal(calls.filter(call=>call[0]==="trackEvent").length,1);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -375,7 +375,7 @@ test("IndexedDB reservation prevents duplicate conversion attempts across two ta
    const flushed=records.filter(call=>call.kind==="flushEvents");
    assert.equal(tracked.length,1,`round ${round+1}: exactly one SDK conversion may be sent for the shared identity`);
    assert.equal(flushed.length,1,`round ${round+1}: exactly one SDK flush must follow the conversion`);
-   assert.equal(tracked[0].name,"demo_signup_completed");
+   assert.equal(tracked[0].name,"checkout_completed");
    assert.equal(tracked[0].identity,identity);
    assert.equal(flushed[0].identity,identity);
   }
@@ -403,7 +403,7 @@ test("controlled store demo never sends a conversion for an identity outside the
   assert.deepEqual(await page.evaluate(()=>window.__flagpilotSdkCalls),[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
-test("legacy saved event names cannot override the fixed demo metric or the event sent to Flagsmith",async()=>{
+test("legacy saved event names cannot override the latest provisioned metric event",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
@@ -412,7 +412,7 @@ test("legacy saved event names cannot override the fixed demo metric or the even
     environmentKey:"public-development-sdk-key",
     featureName:"fp_signup_button_label_8d4d6f",
     controlLabel:"Start free trial",
-    eventName:"checkout_completed"
+    eventName:"demo_signup_completed"
    }));
    window.__flagpilotSdkCalls=[];
    window.flagsmith={
@@ -425,18 +425,18 @@ test("legacy saved event names cannot override the fixed demo metric or the even
   });
   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
   await page.goto(new URL("store.html",url).href);
-  assert.equal(await page.locator("#event-name").inputValue(),"demo_signup_completed","legacy saved event name must not appear as the active metric");
+  assert.equal(await page.locator("#event-name").inputValue(),"checkout_completed","the active metric event must come from latest provisioning, not stale local storage");
   assert.equal(await page.locator("#event-name").isEditable(),false);
-  assert.equal(await page.locator("#feature-name").inputValue(),"fp_signup_button_label_8d4d6f","other saved settings should still restore");
+  assert.equal(await page.locator("#feature-name").inputValue(),"fp_checkout","the feature must match the latest provisioning artifact");
   await page.locator("#connect-form button[type=submit]").click();
   await page.getByText("ENROLLED",{exact:true}).waitFor();
   assert.equal(await page.locator("#connection-badge").innerText(),"ENROLLED");
   const savedConfig=await page.evaluate(()=>JSON.parse(localStorage.getItem("flagpilot-demo-config-v1")));
-  assert.equal(savedConfig.eventName,"demo_signup_completed","connecting must overwrite the legacy event name with the fixed metric");
+  assert.equal(savedConfig.eventName,"checkout_completed","connecting must persist the exact provisioned event name");
   await page.locator("#conversion-button").click();
-  await page.getByText("One synthetic conversion attempt 'demo_signup_completed' was flushed").waitFor();
+  await page.getByText("One synthetic conversion attempt 'checkout_completed' was flushed").waitFor();
   const tracked=await page.evaluate(()=>window.__flagpilotSdkCalls);
-  assert.deepEqual(tracked,[["demo_signup_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]],"the exact event shown in the UI must be the event actually tracked");
+  assert.deepEqual(tracked,[["checkout_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]],"the exact event shown in the UI must be the event actually tracked");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 test("rejects hidden Unicode in the Environment Key before calling the Flagsmith SDK",async()=>{
@@ -596,8 +596,8 @@ test("a completed experiment start suppresses approval and blocks a duplicate wa
    const request=route.request(),path=new URL(request.url()).pathname;
    if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"&&request.method()==="GET"){
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
-     {id:46160123466,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
-     {id:46160626993,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+     {id:46160123466,run_number:1,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-46154381541 · experiment-1716",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:46160626993,run_number:2,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-46154381541 · experiment-1716",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
     ]})});return;
    }
    if(path.endsWith("/actions/runs/46160626993/pending_deployments")&&request.method()==="GET"){
@@ -668,8 +668,8 @@ test("start approval is blocked when the published provisioning evidence is miss
    }
    if(path.endsWith("/actions/runs")){
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
-     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
-     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot · Start verified experiment (second approval)",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot · Start verified experiment (second approval)",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
     ]})});return;
    }
    if(path.endsWith("/pending_deployments")){
@@ -702,8 +702,8 @@ test("a second start approval is blocked when an earlier start for the current p
    }
    if(path.endsWith("/actions/runs")){
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
-     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
-     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-45912345678 · experiment-596",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-45912345678 · experiment-596",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
     ]})});return;
    }
    if(path.endsWith("/pending_deployments")){
@@ -1049,5 +1049,33 @@ test("timeline prefers a newer failed PR promotion over an older successful prov
   assert.equal(await page.locator("#stage-plan-generated span").innerText(),"failure");
   assert.match(await page.locator("#stage-plan-generated").innerText(),/PR promotion preparation failed/);
   assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("dashboard triggers exact event verification only for the matching successful start run",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ const dispatches=[];
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","github_pat_test_only"));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),path=new URL(request.url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    const title="FlagPilot start · provision-45912345678 · experiment-596";
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:title,head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46160000001"}]})});return;
+   }
+   if(path.endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&request.method()==="POST"){
+    dispatches.push(request.postDataJSON());await route.fulfill({status:204,body:""});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;}
+   if(path.endsWith("/jobs")){await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[]})});return;}
+   await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[]})});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#verify-event-delivery")?.disabled===false);
+  await page.locator("#verify-event-delivery").click();
+  await page.getByText(/GitHub accepted the verification request/).waitFor();
+  assert.equal(dispatches.length,1);
+  assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001"});
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });

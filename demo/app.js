@@ -1,6 +1,6 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
- const DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
+ const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
  let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,resumeRefreshBusy=false,lastResumeRefreshAt=0,experimentRefreshTimer=null;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
@@ -54,7 +54,7 @@
    });
   }finally{db.close();}
  }
- function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:DEMO_CONVERSION_EVENT};}
+ function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:$("event-name").value.trim()};}
  async function connect(config){
   if(!window.flagsmith)throw new Error("Flagsmith SDK did not load. Refresh and try again.");
   if(!config.environmentKey||!config.featureName||!config.controlLabel||!config.eventName)throw new Error("Complete all connection fields.");
@@ -111,10 +111,10 @@
     text("conversion-status",`A conversion attempt for ${eventIdentity} is already recorded in this browser. No second event was sent. Generate a new synthetic visitor for another test.`);
     return;
    }
-   window.flagsmith.trackEvent(DEMO_CONVERSION_EVENT,{metadata:{source:"flagpilot_demo",synthetic:true}});
+   window.flagsmith.trackEvent(activeConfig.eventName,{metadata:{source:"flagpilot_demo",synthetic:true}});
    await window.flagsmith.flushEvents();
    text("result-event","SDK flush completed");
-   text("conversion-status",`One synthetic conversion attempt '${DEMO_CONVERSION_EVENT}' was flushed for ${eventIdentity}. Verify ingestion in the warehouse; do not retry this identity.`);
+   text("conversion-status",`One synthetic conversion attempt '${activeConfig.eventName}' was flushed for ${eventIdentity}. Verify ingestion in the warehouse; do not retry this identity.`);
   }catch(e){
    if(!reserved){
     text("result-event","Persistent safety reservation failed");
@@ -154,19 +154,20 @@
    $("feature-name").value=typeof saved.featureName==="string"?saved.featureName:"fp_signup_button_label_2f6d0eaad3";
    $("control-label").value=typeof saved.controlLabel==="string"?saved.controlLabel:"Start free trial";
   }
-  $("event-name").value=DEMO_CONVERSION_EVENT;
+  $("event-name").value=DEFAULT_DEMO_CONVERSION_EVENT;
   try{
    const response=await fetch("data/latest-provisioning.json?ts="+Date.now(),{cache:"no-store"});
    if(response.ok){
     const data=await response.json(),artifact=data.artifact||{},feature=artifact.result?.feature,metric=artifact.result?.metric,proposal=artifact.proposal;
     if(typeof feature?.name==="string"&&/^[a-z][a-z0-9_]*$/.test(feature.name)){
-     if(metric?.eventName!==DEMO_CONVERSION_EVENT)throw new Error("The latest provisioned metric is not the fixed Demo Store event. The SDK demo will not send a different event name.");
+     if(typeof metric?.eventName!=="string"||!/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(metric.eventName)||metric.eventName.startsWith("$"))throw new Error("The latest provisioning artifact has no valid case-sensitive metric event name. The SDK demo will not send an event.");
+     $("event-name").value=metric.eventName;
      $("feature-name").value=feature.name;
      if(typeof proposal?.controlLabel==="string"&&proposal.controlLabel.trim())$("control-label").value=proposal.controlLabel;
      if(saved&&typeof saved==="object"){
       saved.featureName=feature.name;
       saved.controlLabel=$("control-label").value;
-      saved.eventName=DEMO_CONVERSION_EVENT;
+      saved.eventName=metric.eventName;
       localStorage.setItem(CONFIG_KEY,JSON.stringify(saved));
      }
     }
@@ -174,8 +175,8 @@
   }catch(error){
    const message=error instanceof Error?error.message:String(error);
    text("connection-error",message);
-   if(message.includes("latest provisioned metric is not the fixed Demo Store event")){
-    connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";text("result-exposure","Not verified");text("conversion-status","The latest provisioned metric does not match the fixed demo event. No conversion can be sent.");return;
+   if(message.includes("latest provisioning artifact has no valid case-sensitive metric event name")){
+    connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";text("result-exposure","Not verified");text("conversion-status","The latest provisioning metric is invalid. No conversion can be sent.");return;
    }
   }
   const config=readConfig();

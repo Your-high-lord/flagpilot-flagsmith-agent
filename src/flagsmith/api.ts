@@ -66,6 +66,8 @@ export class FlagsmithApi{
  createExperiment(body:unknown):Promise<unknown>{return this.post(this.env("experiments/"),body);}
  experimentMetricsForExperiment(id:number):Promise<unknown>{return this.get(this.env("experiments/"+id+"/metrics/"));}
  startExperiment(id:number):Promise<unknown>{return this.request(this.env("experiments/"+id+"/start/"),"POST");}
+ refreshExperimentResults(id:number):Promise<unknown>{return this.request(this.env("experiments/"+id+"/results/refresh/"),"POST");}
+ experimentResults(id:number):Promise<unknown>{return this.get(this.env("experiments/"+id+"/results/"));}
  getExperiment(id:number):Promise<unknown>{return this.get(this.env("experiments/"+id+"/"));}
 }
 export function isRecord(v:unknown):v is Record<string,unknown>{return typeof v==="object"&&v!==null&&!Array.isArray(v);}
