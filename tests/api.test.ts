@@ -53,3 +53,15 @@ test("Flagsmith pagination rejects repeated next links",async()=>{
  globalThis.fetch=async(input)=>{calls++;return new Response(JSON.stringify({results:[{id:calls}],next:String(input)}),{status:200});};
  try{const api=new FlagsmithApi({apiKey:"test",environmentKey:"env"});await assert.rejects(api.experiments(),/repeated a page URL/);assert.equal(calls,1);}finally{globalThis.fetch=original;}
 });
+
+test("Flagsmith experiment result methods call the environment-scoped refresh and read endpoints",async()=>{
+ const original=globalThis.fetch;const seen:Array<{url:string;method:string}>=[];
+ globalThis.fetch=async(input,init)=>{seen.push({url:String(input),method:String(init?.method||"GET")});return new Response(JSON.stringify({accepted:true}),{status:202,headers:{"content-type":"application/json"}});};
+ try{
+  const api=new FlagsmithApi({apiKey:"test",environmentKey:"environment-key"});
+  await api.refreshExperimentResults(1716);await api.experimentResults(1716);
+  assert.deepEqual(seen.map(x=>x.method),["POST","GET"]);
+  assert.match(seen[0]!.url,/environments\/environment-key\/experiments\/1716\/results\/refresh\/$/);
+  assert.match(seen[1]!.url,/environments\/environment-key\/experiments\/1716\/results\/$/);
+ }finally{globalThis.fetch=original;}
+});
