@@ -71,24 +71,39 @@ export function validatePrReview(value:unknown,changedFiles:string[]):PrReview {
   const properties=list(instrumentationPlan.properties,"instrumentationPlan.properties",6);
   if(!record(value.implementationPlan))throw new Error("PR review implementationPlan is missing.");
   const implementation=value.implementationPlan;
-  const implementationStatus=implementation.status;
-  if(!["patch_ready","manual_review_required","not_applicable"].includes(String(implementationStatus)))throw new Error("Implementation plan status is invalid.");
-  const patch=str(implementation.patch||"No patch generated.", "implementationPlan.patch",20000);
+  const proposedImplementationStatus=implementation.status;
+  if(!["patch_ready","manual_review_required","not_applicable"].includes(String(proposedImplementationStatus)))throw new Error("Implementation plan status is invalid.");
+  let implementationStatus=proposedImplementationStatus as PrReview["implementationPlan"]["status"];
+  const rawPatch=typeof implementation.patch==="string"?implementation.patch.trim():"";
   const rawPatchNote=implementation.patchNote;
-  const patchNote=typeof rawPatchNote==="string"&&rawPatchNote.trim()
-    ? rawPatchNote.trim().slice(0,700)
-    : implementationStatus==="patch_ready"
-      ? "Review the suggested patch carefully against the target repository before applying it."
-      : "No safe patch was supplied; follow the manual review steps before implementation.";
+  let patchNote=typeof rawPatchNote==="string"&&rawPatchNote.trim()?rawPatchNote.trim().slice(0,700):"";
+  let patch="";
   if(implementationStatus==="patch_ready"){
-    if(patch==="No patch generated."||!patch.includes("@@"))throw new Error("A patch-ready implementation must contain a unified diff.");
-    const paths=[...patch.matchAll(/^(?:\+\+\+|---) [ab]\/([^\r\n]+)$/gm)].map(m=>m[1]);
-    const unique=[...new Set(paths)];
-    if(unique.length!==1||!changedFiles.includes(unique[0]!))throw new Error("Implementation patch must target exactly one file from the reviewed PR.");
-    if(patch.includes("GIT binary patch")||patch.includes("\\0"))throw new Error("Binary implementation patches are not supported.");
-    if(unique[0]!.includes(".."))throw new Error("Implementation patch contains an unsafe path.");
-  } else if(patch!=="No patch generated." && patch.trim()!=="") {
-    throw new Error("A patch must not be supplied when implementation status is not patch_ready.");
+    let patchProblem:string|undefined;
+    if(!rawPatch||rawPatch==="No patch generated.")patchProblem="the model did not provide a unified diff.";
+    else if(rawPatch.length>20000)patchProblem="the suggested patch exceeds the 20 KB safety limit.";
+    else if(rawPatch.includes("GIT binary patch")||rawPatch.includes("\\0"))patchProblem="binary patches are not supported.";
+    else{
+      const oldPaths=[...rawPatch.matchAll(/^--- a\/([^\r\n]+)$/gm)].map(match=>match[1]!);
+      const newPaths=[...rawPatch.matchAll(/^\+\+\+ b\/([^\r\n]+)$/gm)].map(match=>match[1]!);
+      const hasHunk=/^@@(?: |$)/m.test(rawPatch);
+      if(oldPaths.length!==1||newPaths.length!==1||oldPaths[0]!==newPaths[0])patchProblem="the diff must contain exactly one matching old/new file pair.";
+      else if(!changedFiles.includes(oldPaths[0]!))patchProblem="the diff target is not one of the files changed in the reviewed pull request.";
+      else if(oldPaths[0]!.startsWith("/")||oldPaths[0]!.split("/").some(part=>part===".."||part==="."))patchProblem="the diff contains an unsafe file path.";
+      else if(!hasHunk)patchProblem="the diff does not contain a valid unified-diff hunk.";
+      else patch=rawPatch;
+    }
+    if(patchProblem){
+      implementationStatus="manual_review_required";
+      patchNote=[patchNote, "Automatic patch withheld: "+patchProblem+" No code was changed."].filter(Boolean).join(" ").slice(0,700);
+    }else if(!patchNote){
+      patchNote="Review the suggested patch carefully against the target repository before applying it.";
+    }
+  }else{
+    if(rawPatch)patchNote=[patchNote,"An unsolicited patch was withheld because the implementation plan was not marked patch_ready."].filter(Boolean).join(" ").slice(0,700);
+    if(!patchNote)patchNote=implementationStatus==="not_applicable"
+      ?"No code patch is applicable to this review."
+      :"No safe patch was supplied; follow the manual review steps before implementation.";
   }
   const saved=value.manualStepsSaved;if(typeof saved!=="number"||!Number.isInteger(saved)||saved<0||saved>20)throw new Error("manualStepsSaved must be a number from 0 to 20.");
   return{
