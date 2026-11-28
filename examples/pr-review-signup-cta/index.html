@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signup CTA experiment demo</title>
+  <script src="https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js"></script>
+  <script src="./app.js" defer></script>
+  <style>
+    body{font:16px system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#17213b}
+    main{border:1px solid #d8deea;border-radius:16px;padding:28px}
+    label{display:block;margin:14px 0 6px;font-weight:600}
+    input{box-sizing:border-box;width:100%;padding:12px;border:1px solid #c8cfdd;border-radius:8px}
+    button{padding:14px 20px;border:0;border-radius:9px;background:#315eea;color:white;font-weight:700;cursor:pointer}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    #status{min-height:48px;color:#315c39}
+    .hint{font-size:13px;color:#63708a}
+  </style>
+</head>
+<body>
+  <main>
+    <p>FLAGSMITH EXPERIMENTATION · SAMPLE APPLICATION</p>
+    <h1>Start your next chapter</h1>
+    <p>We are testing whether signup button wording changes completed demo signups.</p>
+    <form id="connect-form">
+      <label for="environment-key">Development client-side Environment Key</label>
+      <input id="environment-key" type="password" autocomplete="off" required>
+      <p class="hint">Use a client-side Development key only. Never paste an Organisation Management API key.</p>
+      <button type="submit">Connect experiment</button>
+    </form>
+    <hr>
+    <button id="signup-button" type="button" disabled>Connect to load experiment</button>
+    <p id="status" role="status" aria-live="polite">The signup variation will appear after Flagsmith confirms this visitor's assignment.</p>
+  </main>
+</body>
+</html>
