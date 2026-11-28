@@ -107,3 +107,5 @@
  .evidence-row>b{text-align:left}
  .live-demo-panel .panel-title .pill{margin-left:0}
 }
+
+.button:disabled{opacity:.48;cursor:not-allowed;filter:grayscale(.2)}
