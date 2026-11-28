@@ -66,8 +66,8 @@ test("dashboard submits a fully eligible authenticated promotion with explicit c
   assert.equal(await page.locator("#promote-form input[type=checkbox]").count(),1,"promotion UI must contain exactly one checkbox");
   assert.equal(await page.locator("#promotion-confirm").count(),1);
   assert.equal(await page.locator("#promote-form #delivery-verified, #promote-form #promote-confirm").count(),0,"legacy separate confirmation checkboxes must be absent");
-  assert.match(await page.locator("#promote-form").innerText(),/independently tested.*exact conversion event reached Flagsmith/s);
-  assert.match(await page.locator("#promote-form").innerText(),/reviewed the complete PR report and authorize/s);
+  assert.match(await page.locator("#promote-form").innerText(),/reviewed the complete PR report and authorize FlagPilot to request a draft experiment/);
+  assert.doesNotMatch(await page.locator("#promote-form").innerText(),/exact conversion event reached Flagsmith/);
   await page.getByRole("button",{name:"Connect GitHub"}).click();
   await page.locator("#token").fill("github_pat_test_only");
   await page.locator("#save-token").click();
@@ -75,8 +75,8 @@ test("dashboard submits a fully eligible authenticated promotion with explicit c
   await page.locator("#promote-form button").click();
   await page.getByText(/request submitted/i).waitFor();
   assert.equal(dispatchBody?.inputs?.review_run_id,"12345");
-  assert.equal(dispatchBody?.inputs?.confirm_event_delivery,"true");
   assert.equal(dispatchBody?.inputs?.confirm_provision,"true");
+  assert.equal(Object.hasOwn(dispatchBody?.inputs||{},"confirm_event_delivery"),false,"conversion delivery cannot be required before the experiment starts");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 test("dashboard blocks promotion when deterministic source evidence is missing",async()=>{
