@@ -1,0 +1,21 @@
+{
+  "proposal": {
+    "experimentName": "FlagPilot: signup_button_wording_test (2f6d0eaad3)",
+    "featureName": "fp_signup_button_label_2f6d0eaad3",
+    "hypothesis": "Changing the button wording from 'Start free trial' to 'Try it free' will increase completed demo signup conversions.",
+    "timeframeDays": 7,
+    "targetAudience": "all",
+    "rolloutPercentage": 100,
+    "controlLabel": "Start free trial",
+    "treatment": {
+      "key": "try_it_free",
+      "value": "Try it free",
+      "allocation": 50
+    },
+    "metric": {
+      "name": "FP Completed Demo Signups 2f6d0eaad3",
+      "eventName": "demo_signup_completed"
+    }
+  },
+  "createdAt": "2026-11-28T14:24:11.438Z"
+}
