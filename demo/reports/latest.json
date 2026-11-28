@@ -1,0 +1,103 @@
+{
+  "pullRequest": {
+    "url": "https://github.com/Flagsmith/flagsmith/pull/9115",
+    "title": "feat(Tabs): Scroll tabs sideways on phones",
+    "changedFiles": [
+      "frontend/web/components/navigation/TabMenu/Tabs/Tabs.scss",
+      "frontend/web/components/navigation/TabMenu/Tabs/Tabs.tsx",
+      "frontend/web/components/navigation/TabMenu/Tabs/index.ts",
+      "frontend/web/components/navigation/TabMenu/useTabScroller.ts"
+    ],
+    "reportedChangedFileCount": 4,
+    "truncated": false,
+    "headSha": "19d57d2023625207ed82e6190ec4c18d28be4b81",
+    "baseSha": "d3780474c198714b31562ae5dc46110f25da9464"
+  },
+  "review": {
+    "verdict": "ready_for_experiment",
+    "changeSummary": "Adds a sideways-scrolling tab navigation feature for mobile/phone viewports, replacing the previous 'More tabs' overflow dropdown menu.",
+    "experimentOpportunity": "A/B testing the new sideways scrolling tab layout against the existing 'More tabs' dropdown on mobile devices lets us measure user engagement with hidden vs. horizontally discoverable tabs.",
+    "hypothesis": "Enabling sideways scrolling for tabs on mobile devices will improve discoverability and increase interaction rates with secondary navigation items compared to the 'More tabs' dropdown menu.",
+    "flag": {
+      "name": "fp_mobile_sideways_tabs_nav",
+      "purpose": "Controls whether mobile navigation tabs use horizontal scrolling instead of the 'More tabs' dropdown.",
+      "safeDefault": "control"
+    },
+    "variants": [
+      {
+        "key": "control",
+        "label": "More tabs dropdown",
+        "allocation": 50
+      },
+      {
+        "key": "treatment",
+        "label": "Sideways scrolling tabs",
+        "allocation": 50
+      }
+    ],
+    "metric": {
+      "name": "Tab Navigation Click",
+      "eventName": "tab_navigation_clicked",
+      "trigger": "User clicks on any navigation tab item on mobile viewports",
+      "instrumentation": "missing"
+    },
+    "codeTargets": [
+      {
+        "file": "frontend/web/components/navigation/TabMenu/Tabs/Tabs.tsx",
+        "reason": "Integrate Flagsmith feature flag check to conditionally enable mobile tab scrolling.",
+        "suggestedChange": "Replace `const scrollTabs = isPhone && !disableOverflow` with `const scrollTabs = isPhone && !disableOverflow && getHasFeature('mobile_sideways_tabs_nav')` or equivalent project hook."
+      }
+    ],
+    "risks": [
+      "Users with reduced motion preferences might experience jarring jumps if scroll behavior isn't handled correctly.",
+      "Potential discoverability issues if users don't realize the tab container is horizontally scrollable."
+    ],
+    "approvalQuestions": [
+      "Does the project use a specific React hook for evaluating feature flags in the web frontend?",
+      "Should this experiment apply globally to all tab menus or specific sections first?"
+    ],
+    "manualStepsSaved": 4,
+    "nextStep": "Verify the project's standard React feature flag evaluation pattern and implement the flag check in Tabs.tsx.",
+    "instrumentationPlan": {
+      "status": "missing",
+      "eventName": "tab_navigation_clicked",
+      "trigger": "User taps/clicks a tab item",
+      "properties": [
+        "tab_index",
+        "tab_label",
+        "viewport_width",
+        "experiment_variant"
+      ],
+      "recommendation": "Add analytics tracking on tab selection clicks to measure engagement differences between variants."
+    },
+    "implementationPlan": {
+      "status": "manual_review_required",
+      "summary": "The PR introduces sideways tab scrolling for phones. To run an experiment, wrap the `scrollTabs` calculation with a Flagsmith feature flag check using the repository's established frontend flag evaluation method.",
+      "steps": [
+        "Identify the standard Flagsmith client or hook used in `frontend/web/` components.",
+        "Import or access the `mobile_sideways_tabs_nav` flag value inside `Tabs.tsx`.",
+        "Update `scrollTabs` logic to require the flag to be enabled."
+      ],
+      "tests": [
+        "Verify control variant correctly renders the 'More tabs' dropdown on mobile viewports.",
+        "Verify treatment variant renders the sideways scrolling scroller with proper fade masks."
+      ],
+      "patch": "",
+      "patchNote": "Manual review required to ensure the correct project-specific feature flag hook is utilized."
+    }
+  },
+  "instrumentationEvidence": {
+    "status": "not_found",
+    "eventName": "tab_navigation_clicked",
+    "sourceSha": "19d57d2023625207ed82e6190ec4c18d28be4b81",
+    "scannedFiles": 3,
+    "failedFiles": [],
+    "eventLiteralFound": false,
+    "trackingCallFound": false,
+    "matches": [],
+    "note": "No exact event-name literal or supported Flagsmith SDK trackEvent call was found in the parsed JavaScript/TypeScript source."
+  },
+  "sourceScanWarnings": [],
+  "createdAt": "2026-11-28T17:22:24.947Z",
+  "workflowRunUrl": "https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46169935034"
+}

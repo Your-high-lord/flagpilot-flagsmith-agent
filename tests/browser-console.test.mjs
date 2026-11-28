@@ -36,7 +36,7 @@ test("dashboard loads, renders report, and parses workflow run ID without browse
   await page.goto(url);await page.getByText("Example checkout change").waitFor();
   assert.equal(await page.locator("#review-run-id").inputValue(),"12345");
   assert.equal(await page.locator("#review-run-id").isEditable(),false,"the review run ID must be supplied by the current report, not typed by the user");
-  assert.equal(await page.locator("#report-verdict").innerText(),"ready for experiment");
+  assert.equal(await page.locator("#report-verdict").innerText(),"Ready for promotion");
   assert.equal(await page.locator("#live-demo-frame").count(),1,"the real SDK demo should be embedded in the control plane");
   assert.equal(await page.locator('a[href="store.html"]').count(),0,"routine demo use must not navigate to a separate page");
   assert.equal(await page.locator("#promotion-confirm").count(),1);
@@ -95,10 +95,11 @@ test("dashboard blocks promotion when deterministic source evidence is missing",
    await route.fulfill({status:204,body:""});
   });
   await page.goto(url);await page.getByText("Example checkout change").waitFor();
-  await page.locator("#promotion-confirm").check();
-  await page.locator("#promote-form button").click();
-  await page.getByText(/Not eligible:/).waitFor();
-  assert.equal(dispatchCount,0);
+  assert.equal(await page.locator("#promotion-confirm").isDisabled(),true,"confirmation must be disabled for an ineligible review");
+  assert.equal(await page.locator("#promote-form button").isDisabled(),true,"promotion submission must be disabled for an ineligible review");
+  await page.locator("#promote-form").evaluate(form=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  await page.getByText(/No workflow was submitted because this PR review is not eligible for promotion/).waitFor();
+  assert.equal(dispatchCount,0,"an ineligible review must never dispatch the protected promotion workflow");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -129,9 +130,10 @@ test("dashboard blocks missing metric, incomplete AI evidence, and inapplicable 
   for(const mutate of cases){
    mutate();await page.goto(url);
    await page.getByText("Example checkout change").waitFor();
-   await page.locator("#promotion-confirm").check();
-   await page.locator("#promote-form button").click();
-   await page.getByText(/Not eligible:/).waitFor();
+   assert.equal(await page.locator("#promotion-confirm").isDisabled(),true,"ineligible report must disable confirmation");
+   assert.equal(await page.locator("#promote-form button").isDisabled(),true,"ineligible report must disable promotion");
+   await page.locator("#promote-form").evaluate(form=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+   await page.getByText(/No workflow was submitted because this PR review is not eligible for promotion/).waitFor();
   }
   assert.equal(dispatchCount,0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -626,5 +628,118 @@ test("a fresh FlagPilot session never shows an older previously published PR lin
   assert.equal(await page.locator("#review-run-id").inputValue(),"");
   assert.equal(await page.getByText("Example checkout change").count(),0);
   assert.equal(await page.locator("#report-content a").count(),0);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("report readiness badge does not say ready when instrumentation is missing",async()=>{
+ const badReport=structuredClone(report);
+ badReport.review.metric.instrumentation="missing";
+ badReport.review.instrumentationPlan.status="missing";
+ badReport.instrumentationEvidence.status="not_found";
+ const {server,url}=await fixtureServer(badReport,provisioning);
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-review-requested-at",String(Date.parse("2026-11-26T12:00:00.000Z")));
+   sessionStorage.setItem("flagpilot-review-requested-url","https://github.com/example/app/pull/12");
+  });
+  await page.goto(url);
+  await page.getByText("Example checkout change").waitFor();
+  assert.equal(await page.locator("#report-verdict").innerText(),"Opportunity · instrumentation required");
+  assert.notEqual(await page.locator("#report-verdict").getAttribute("class"),"pill green");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("start approval is blocked when the published provisioning evidence is missing",async()=>{
+ const {server,url}=await fixtureServer(report,{});
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({full_name:"Your-high-lord/flagpilot-flagsmith-agent"})});return;
+   }
+   if(path.endsWith("/actions/runs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+    ]})});return;
+   }
+   if(path.endsWith("/pending_deployments")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify([{environment:{id:99,name:"flagsmith-start"},current_user_can_approve:true}])});return;
+   }
+   if(path.endsWith("/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[]})});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.locator(".duplicate-warning").waitFor();
+  assert.match(await page.locator(".duplicate-warning").innerText(),/provisioning evidence unavailable/i);
+  assert.equal(await page.locator("[data-approve-run='102']").count(),0);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("a second start approval is blocked when an earlier start for the current provisioning has succeeded",async()=>{
+ const currentProvisioning=structuredClone(provisioning);
+ currentProvisioning.artifact.createdAt="2026-11-28T15:20:00Z";
+ const {server,url}=await fixtureServer(report,currentProvisioning);
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({full_name:"Your-high-lord/flagpilot-flagsmith-agent"})});return;
+   }
+   if(path.endsWith("/actions/runs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+    ]})});return;
+   }
+   if(path.endsWith("/pending_deployments")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify([{environment:{id:99,name:"flagsmith-start"},current_user_can_approve:true}])});return;
+   }
+   if(path.endsWith("/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[]})});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText("Duplicate start request").waitFor();
+  assert.equal(await page.locator("[data-approve-run='102']").count(),0);
+  assert.match(await page.locator(".duplicate-warning").innerText(),/Do not approve this second request/i);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("warehouse diagnostic returns to the embedded live store, not the control-plane dashboard",async()=>{
+ const {server,url}=await fixtureServer();
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.goto(new URL("warehouse-check.html",url).href);
+  assert.equal(await page.locator(".brand").getAttribute("href"),"store.html");
+  assert.equal(await page.locator("footer a").innerText(),"Back to demo");
+  assert.equal(await page.locator("footer a").getAttribute("href"),"store.html");
+
+  await page.locator("footer a").click();
+  await page.waitForURL("**/store.html");
+  await page.locator("#conversion-button").waitFor();
+  assert.equal(await page.locator("#live-demo-frame").count(),0,"returning inside the SDK frame must not nest the control plane");
+  assert.equal(await page.locator(".sidebar").count(),0,"the control-plane navigation must not be rendered inside the demo frame");
+
+  await page.goto(new URL("warehouse-check.html",url).href);
+  await page.locator(".brand").click();
+  await page.waitForURL("**/store.html");
+  await page.locator("#conversion-button").waitFor();
+  assert.equal(await page.locator("#live-demo-frame").count(),0);
+  assert.equal(await page.locator(".sidebar").count(),0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });

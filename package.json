@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test dist/tests/*.test.js",
+    "test": "npm run build && node --test dist/tests/*.test.js tests/demo-runtime-state.test.mjs",
     "plan": "npm run build && node dist/src/commands/plan.js",
     "review:pr": "npm run build && node dist/src/commands/review-pr.js",
     "preflight": "npm run build && node dist/src/commands/preflight.js",
