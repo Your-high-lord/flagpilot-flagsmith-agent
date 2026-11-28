@@ -1,4 +1,4 @@
-(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null,latestStartRuns=[];const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
+(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null,latestStartRuns=[],lastEventVerificationRequest=null;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
  const pr=report?.pullRequest,review=report?.review,metric=review?.metric,plan=review?.instrumentationPlan,evidence=report?.instrumentationEvidence;
  const reasons=[];
  if(pr?.truncated!==false||!Array.isArray(pr?.changedFiles)||pr.reportedChangedFileCount!==pr.changedFiles.length||!(/^[0-9a-f]{40}$/i.test(pr.headSha||""))||!(/^[0-9a-f]{40}$/i.test(pr.baseSha||"")))reasons.push("the PR review is incomplete or missing immutable commit evidence");
@@ -173,14 +173,20 @@ function updateEvidence(runs,startRuns){
  const experimentId=String(latestProvisioning?.artifact?.result?.experiment?.id||"");
  const verifyRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.head_branch==="main"&&Boolean(started)&&String(run.display_title||"")==="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+String(started.id))
   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
- const verification=verifyRuns[0]||null;
+ const verificationCandidate=verifyRuns[0]||null;
+ const requestMatches=lastEventVerificationRequest&&lastEventVerificationRequest.provisionRunId===provisionRunId&&lastEventVerificationRequest.experimentId===experimentId&&started&&lastEventVerificationRequest.startRunId===String(started.id);
+ const newRunAfterRequest=Boolean(requestMatches&&verificationCandidate&&Date.parse(verificationCandidate.created_at)>=lastEventVerificationRequest.requestedAt);
+ if(newRunAfterRequest)lastEventVerificationRequest=null;
+ const waitingForVerificationRun=Boolean(requestMatches&&!newRunAfterRequest);
+ const verification=waitingForVerificationRun?null:verificationCandidate;
  const evidence={
   ci:ci?{id:ci.id,conclusion:ci.conclusion,sha:ci.head_sha}:null,
   deploy:deploy?{id:deploy.id,conclusion:deploy.conclusion}:null,
   provision:latestProvisioning?{run:latestProvisioning.run?.id,experiment:experimentId,feature:latestProvisioning.artifact?.result?.feature?.id,metric:latestProvisioning.artifact?.result?.metric?.id}:null,
   start:started?{id:started.id,run:started.run_number}:null,
   pending:pending?{id:pending.id,run:pending.run_number}:null,
-  verification:verification?{id:verification.id,status:verification.status,conclusion:verification.conclusion}:null
+  verification:verification?{id:verification.id,status:verification.status,conclusion:verification.conclusion}:null,
+  waitingForVerificationRun
  };
  const signature=JSON.stringify(evidence);if(signature===lastEvidenceSignature)return;lastEvidenceSignature=signature;
  const row=(label,value)=>"<div class='evidence-row'><span>"+esc(label)+"</span><b>"+esc(value)+"</b></div>";
@@ -198,14 +204,16 @@ function updateEvidence(runs,startRuns){
   if(!latestProvisioning||!started){button.disabled=true;notice.textContent="Available after this provisioning result has a successful, matching experiment start.";return;}
   const inProgress=verification&&verification.status!=="completed";
   const alreadyVerified=verification?.status==="completed"&&verification.conclusion==="success";
-  button.disabled=Boolean(inProgress)||Boolean(alreadyVerified)||!token;
-  button.textContent=inProgress?"Event verification running…":alreadyVerified?"Conversion verified":"Verify exact event delivery";
-  notice.textContent=verification?.status==="completed"&&verification.conclusion==="success"
-   ?"Verified: Flagsmith has fresh warehouse-backed conversions for the exact approved metric. Open verification Run #"+verification.run_number+" for the event, exposure and conversion evidence."
-   :verification?.status==="completed"
-    ?"Verification did not pass ("+verification.conclusion+"). Read the linked workflow summary, wait for ingestion/cooldown, then retry."
-    :inProgress?"FlagPilot is checking the exact metric and warehouse results in Run #"+verification.run_number+"."
-    :"After a successful start, send one conversion from the enrolled Demo Store identity. Allow about a minute for ingestion before running this check.";
+  button.disabled=Boolean(waitingForVerificationRun)||Boolean(inProgress)||Boolean(alreadyVerified)||!token;
+  button.textContent=waitingForVerificationRun?"Waiting for verification run…":inProgress?"Event verification running…":alreadyVerified?"Conversion verified":"Verify exact event delivery";
+  notice.textContent=waitingForVerificationRun
+   ?"GitHub accepted the verification request. FlagPilot is waiting for the matching run to appear before displaying its result."
+   :verification?.status==="completed"&&verification.conclusion==="success"
+    ?"Verified: Flagsmith has fresh warehouse-backed conversions for the exact approved metric. Open verification Run #"+verification.run_number+" for the event, exposure and conversion evidence."
+    :verification?.status==="completed"
+     ?"Verification did not pass ("+verification.conclusion+"). Read the linked workflow summary, wait for ingestion/cooldown, then retry."
+     :inProgress?"FlagPilot is checking the exact metric and warehouse results in Run #"+verification.run_number+"."
+     :"After a successful start, send one conversion from the enrolled Demo Store identity. Allow about a minute for ingestion before running this check.";
  }
 }
 function relevantStartRuns(runs){
@@ -412,10 +420,11 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
   const same=(existing.workflow_runs||[]).find(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.display_title===title&&run.status!=="completed");
   if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
   await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId}})});
+  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,requestedAt:Date.now()};
   notice.textContent="Exact event verification submitted. FlagPilot will validate the successful provisioning/start provenance, re-read the live metric, refresh the experiment results and require warehouse-backed exposures and conversions.";
   button.textContent="Verification submitted";
   startMonitoring();await refresh();
- }catch(error){notice.textContent="Verification request failed: "+error.message;button.disabled=false;button.textContent="Verify exact event delivery";}
+ }catch(error){lastEventVerificationRequest=null;notice.textContent="Verification request failed: "+error.message;button.disabled=false;button.textContent="Verify exact event delivery";}
 });
 $("refresh").addEventListener("click",async()=>{const button=$("refresh"),label=button.textContent;button.disabled=true;button.textContent="Refreshing…";try{await refresh();}finally{button.disabled=false;button.textContent=label;}});$("start-form").addEventListener("submit",async e=>{
  e.preventDefault();
