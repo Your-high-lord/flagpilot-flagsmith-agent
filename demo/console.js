@@ -330,7 +330,7 @@ async function refresh(){
     try{const jobs=await gh("/repos/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=20");const current=(jobs.jobs||[]).find(job=>job.status==="in_progress"||job.status==="queued"||job.status==="waiting");if(current)jobText=current.name+" · "+current.status;}
     catch(error){if(!jobText)jobText="Workflow is running";}
    }
-   const label=run.path.includes("/ci.yml")?"Main CI":run.path.includes("review-pull-request")?"AI engineering review":run.path.includes("promote-pr-review")?"Create draft from PR review":run.path.includes("start-experiment")?"Start verified experiment":run.path.includes("plan-and-create")?"Plan and create experiment":run.path.includes("plan-only")?"Generate AI proposal":run.path.includes("setup-flagsmith")?"Set up Flagsmith":"Deploy FlagPilot console";
+   const label=run.path.includes("/ci.yml")?"Main CI":run.path.includes("review-pull-request")?"AI engineering review":run.path.includes("promote-pr-review")?"PR promotion · Create draft":run.path.includes("start-experiment")?"Start verified experiment":run.path.includes("plan-and-create")?"Plan and create experiment":run.path.includes("plan-only")?"Generate AI proposal":run.path.includes("setup-flagsmith")?"Set up Flagsmith":"Deploy FlagPilot console";
    const duplicate=duplicateStart&&run.id===duplicateStart.id;
    const state=duplicate?"Duplicate request · earlier start succeeded":run.status==="completed"?(run.conclusion==="success"?"Completed successfully":"Completed · "+String(run.conclusion||"unknown")):pending.length?"Waiting for protected approval":run.status;
    const approvals=pending.map(item=>{
