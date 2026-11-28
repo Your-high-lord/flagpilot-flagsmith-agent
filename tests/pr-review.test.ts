@@ -13,7 +13,7 @@ test("rejects invalid allocations",()=>assert.throws(()=>validatePrReview({...go
 test("rejects reserved metric event names",()=>assert.throws(()=>validatePrReview({...good,metric:{...good.metric,eventName:"$exposure"}},files),/invalid or reserved/));
 
 test("accepts an implementation plan without inventing an SDK patch",()=>assert.equal(validatePrReview(good,files).implementationPlan.status,"manual_review_required"));
-test("rejects a patch that targets a file outside the PR",()=>assert.throws(()=>validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:"--- a/src/secrets.ts\\n+++ b/src/secrets.ts\\n@@ -1 +1 @@\\n-old\\n+new"}},files),/exactly one file/));
+test("withholds a patch that targets a file outside the PR without discarding the review",()=>{const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:"--- a/src/secrets.ts\\n+++ b/src/secrets.ts\\n@@ -1 +1 @@\\n-old\\n+new"}},files);assert.equal(result.implementationPlan.status,"manual_review_required");assert.equal(result.implementationPlan.patch,"");assert.match(result.implementationPlan.patchNote,/not one of the files changed/);});
 test("requires instrumentation event to match primary metric",()=>assert.throws(()=>validatePrReview({...good,instrumentationPlan:{...good.instrumentationPlan,eventName:"other_event"}},files),/must match/));
 
 test("accepts a unified patch limited to one changed file",()=>assert.equal(validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:`--- a/src/components/Checkout.tsx
@@ -21,7 +21,7 @@ test("accepts a unified patch limited to one changed file",()=>assert.equal(vali
 @@ -1 +1 @@
 -old
 +new`}},files).implementationPlan.status,"patch_ready"));
-test("rejects patches that touch more than one changed file",()=>assert.throws(()=>validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:`--- a/src/components/Checkout.tsx
+test("withholds multi-file patches without discarding the review",()=>{const patch=["--- a/src/components/Checkout.tsx","+++ b/src/components/Checkout.tsx","@@ -1 +1 @@","-old","+new","--- a/src/analytics.ts","+++ b/src/analytics.ts","@@ -1 +1 @@","-old","+new"].join("\n");const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch}},files);assert.equal(result.implementationPlan.status,"manual_review_required");assert.equal(result.implementationPlan.patch,"");assert.match(result.implementationPlan.patchNote,/matching old\\/new file pair/);});
 +++ b/src/components/Checkout.tsx
 @@ -1 +1 @@
 -old
@@ -34,3 +34,37 @@ test("rejects patches that touch more than one changed file",()=>assert.throws((
 
 test("uses a safe default when the AI omits optional patchNote",()=>assert.equal(validatePrReview({...good,implementationPlan:{...good.implementationPlan,patchNote:""}},files).implementationPlan.patchNote,"No safe patch was supplied; follow the manual review steps before implementation."));
 test("uses a safe default when the AI omits patchNote",()=>{const {patchNote:_omitted,...implementationPlan}=good.implementationPlan;const copy={...good,implementationPlan};assert.match(validatePrReview(copy,files).implementationPlan.patchNote,/No safe patch was supplied/);});
+
+
+test("downgrades patch_ready when Gemini omits the optional patch",()=>{
+ const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:""}},files);
+ assert.equal(result.verdict,"ready_for_experiment");
+ assert.equal(result.implementationPlan.status,"manual_review_required");
+ assert.equal(result.implementationPlan.patch,"");
+ assert.match(result.implementationPlan.patchNote,/did not provide a unified diff/);
+});
+test("downgrades malformed patch text to manual review",()=>{
+ const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:"this is not a unified diff"}},files);
+ assert.equal(result.implementationPlan.status,"manual_review_required");
+ assert.equal(result.implementationPlan.patch,"");
+ assert.match(result.implementationPlan.patchNote,/matching old\\/new file pair/);
+});
+test("downgrades mismatched old and new patch paths",()=>{
+ const patch=["--- a/src/components/Checkout.tsx","+++ b/src/analytics.ts","@@ -1 +1 @@","-old","+new"].join("\n");
+ const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch}},files);
+ assert.equal(result.implementationPlan.status,"manual_review_required");
+ assert.equal(result.implementationPlan.patch,"");
+});
+test("downgrades an oversized patch instead of failing the whole PR review",()=>{
+ const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"patch_ready",patch:"x".repeat(20001)}},files);
+ assert.equal(result.implementationPlan.status,"manual_review_required");
+ assert.equal(result.implementationPlan.patch,"");
+ assert.match(result.implementationPlan.patchNote,/20 KB safety limit/);
+});
+test("withholds unsolicited patch text from a manual-review implementation plan",()=>{
+ const patch=["--- a/src/components/Checkout.tsx","+++ b/src/components/Checkout.tsx","@@ -1 +1 @@","-old","+new"].join("\n");
+ const result=validatePrReview({...good,implementationPlan:{...good.implementationPlan,status:"manual_review_required",patch}},files);
+ assert.equal(result.implementationPlan.status,"manual_review_required");
+ assert.equal(result.implementationPlan.patch,"");
+ assert.match(result.implementationPlan.patchNote,/unsolicited patch was withheld/);
+});
