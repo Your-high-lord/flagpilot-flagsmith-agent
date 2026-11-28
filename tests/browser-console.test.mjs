@@ -899,6 +899,7 @@ test("dashboard reports the exact failed PR-promotion stage against the review r
   await page.addInitScript(()=>{
    sessionStorage.setItem("flagpilot-gh-token","fake-token");
    sessionStorage.setItem("flagpilot-promotion-review-run-id","46169935034");
+   sessionStorage.setItem("flagpilot-plan-request-id","12345");
   });
   await page.route("https://api.github.com/**",async route=>{
    const path=new URL(route.request().url()).pathname;
@@ -927,6 +928,7 @@ test("dashboard reports the exact failed PR-promotion stage against the review r
   assert.match(notice,/Recheck source PR after approval and immediately before provisioning/);
   assert.match(notice,/actions\/runs\/46180000003/);
   assert.match(notice,/do not assume a failed workflow created no resources/);
+  assert.doesNotMatch(await page.locator("#notice").innerText(),/waiting for GitHub Actions to register the matching run/);
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
