@@ -104,9 +104,9 @@ async function updateCreationTimeline(runs){
  ).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
  const provisionRunId=String(latestProvisioning?.run?.id||"");
  const provisionTime=Date.parse(latestProvisioning?.run?.publishedAt||latestProvisioning?.artifact?.createdAt||"");
- const newerActive=candidates.find(run=>run.status!=="completed"&&Number.isFinite(provisionTime)&&Date.parse(run.created_at)>provisionTime);
+ const newerRun=candidates.find(run=>Number.isFinite(provisionTime)&&Date.parse(run.created_at)>provisionTime);
  const provisionRun=candidates.find(run=>String(run.id)===provisionRunId);
- const latestPlan=newerActive||provisionRun||candidates[0];
+ const latestPlan=newerRun||provisionRun||candidates[0];
  if(!latestPlan){
   if(latestProvisioning){
    ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Validation & preflight","Human approval to create","Create feature, variation, metric and draft","Verify resources"][i],"Verified provisioning result is available.","Complete"));
