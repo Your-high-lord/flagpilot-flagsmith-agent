@@ -668,8 +668,8 @@ test("start approval is blocked when the published provisioning evidence is miss
    }
    if(path.endsWith("/actions/runs")){
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
-     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-45912345678 · experiment-596",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
-     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-45912345678 · experiment-596",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot · Start verified experiment (second approval)",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot · Start verified experiment (second approval)",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
     ]})});return;
    }
    if(path.endsWith("/pending_deployments")){
