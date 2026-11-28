@@ -1,4 +1,5 @@
 name: FlagPilot · Promote approved PR review to experiment
+run-name: FlagPilot PR promotion · review-run #${{ inputs.review_run_id }}
 on:
   workflow_dispatch:
     inputs:
