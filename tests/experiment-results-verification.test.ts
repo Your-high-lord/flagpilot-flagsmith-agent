@@ -30,3 +30,18 @@ test("continues polling an existing refresh cooldown but never claims stale resu
  const api={async refreshExperimentResults(){throw rateLimit;},async experimentResults(){calls.push("read");return response({as_of:"2026-11-29T09:00:00.000Z"});}};
  await assert.rejects(()=>refreshAndVerifyExperimentResults(api,expected,{intervalMs:0,maxAttempts:2,wait:async()=>{}}),/not verified.*five-minute window/);assert.equal(calls.length,2);
 });
+
+test("verifies a conversion in the explicitly selected treatment variant",()=>{
+ const result=verifyExperimentResults(response(),{...expected,requiredVariantKey:"try_it_free"});
+ assert.equal(result.variants.try_it_free?.exposures,1);
+ assert.equal(result.variants.try_it_free?.conversions,1);
+});
+test("rejects an overall conversion when the selected treatment variant has none",()=>{
+ const value=response();
+ value.results.payload.metrics[0]!.variants.control={n:2,sum:1,sum_squares:1};
+ value.results.payload.metrics[0]!.variants.try_it_free={n:1,sum:0,sum_squares:0};
+ assert.throws(()=>verifyExperimentResults(value,{...expected,requiredVariantKey:"try_it_free"}),/no post-exposure conversion in the selected variant 'try_it_free'/);
+});
+test("rejects a required variant that is not part of the approved experiment",()=>{
+ assert.throws(()=>verifyExperimentResults(response(),{...expected,requiredVariantKey:"unexpected"}),/not part of the approved experiment/);
+});

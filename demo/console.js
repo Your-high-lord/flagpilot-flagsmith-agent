@@ -172,15 +172,18 @@ function updateEvidence(runs,startRuns){
  const matchingStartRuns=startRuns;
  const started=matchingStartRuns.filter(run=>run.status==="completed"&&run.conclusion==="success").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
  const pending=matchingStartRuns.find(run=>run.status!=="completed");
- const verifyRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.head_branch==="main"&&Boolean(started)&&String(run.display_title||"")==="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+String(started.id))
+ const selectedVariant=String($("verify-expected-variant")?.value||"any");
+ const verifyTitle="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+String(started?.id||"");
+ const verifyRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.head_branch==="main"&&Boolean(started)&&(String(run.display_title||"")===verifyTitle+" · variant-"+selectedVariant||(selectedVariant==="any"&&String(run.display_title||"")===verifyTitle)))
   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
  const verificationCandidate=verifyRuns[0]||null;
- const requestMatches=lastEventVerificationRequest&&lastEventVerificationRequest.provisionRunId===provisionRunId&&lastEventVerificationRequest.experimentId===experimentId&&started&&lastEventVerificationRequest.startRunId===String(started.id);
+ const requestMatches=lastEventVerificationRequest&&lastEventVerificationRequest.provisionRunId===provisionRunId&&lastEventVerificationRequest.experimentId===experimentId&&started&&lastEventVerificationRequest.startRunId===String(started.id)&&lastEventVerificationRequest.expectedVariant===selectedVariant;
  const newRunAfterRequest=Boolean(requestMatches&&verificationCandidate&&Date.parse(verificationCandidate.created_at)>=lastEventVerificationRequest.requestedAt);
  if(newRunAfterRequest)lastEventVerificationRequest=null;
  const waitingForVerificationRun=Boolean(requestMatches&&!newRunAfterRequest);
  const verification=waitingForVerificationRun?null:verificationCandidate;
  const evidence={
+  selectedVariant,
   ci:ci?{id:ci.id,conclusion:ci.conclusion,sha:ci.head_sha}:null,
   deploy:deploy?{id:deploy.id,conclusion:deploy.conclusion}:null,
   provision:latestProvisioning?{run:latestProvisioning.run?.id,experiment:experimentId,feature:latestProvisioning.artifact?.result?.feature?.id,metric:latestProvisioning.artifact?.result?.metric?.id}:null,
@@ -197,7 +200,8 @@ function updateEvidence(runs,startRuns){
  rows.push(row("Flagsmith provisioning",latestProvisioning?"Verified · Run #"+latestProvisioning.run.id:"Not yet verified"));
  if(latestProvisioning)rows.push(row("Experiment / Feature / Metric","#"+latestProvisioning.artifact.result.experiment.id+" / #"+latestProvisioning.artifact.result.feature.id+" / #"+latestProvisioning.artifact.result.metric.id));
  rows.push(row("Experiment start",started?"Running verified · Run #"+started.run_number:pending?"Awaiting start approval · Run #"+pending.run_number:"Not started"));
- const delivery=verification?(verification.status==="completed"&&verification.conclusion==="success"?"Verified against Flagsmith warehouse results · Run #"+verification.run_number:verification.status==="completed"?"Not verified · "+verification.conclusion+" · Run #"+verification.run_number:"Verification "+verification.status+" · Run #"+verification.run_number):"Not yet verified — send one conversion from an enrolled demo identity, then verify";
+ const selectedVariantLabel=selectedVariant==="treatment"?"Treatment":selectedVariant==="control"?"Control":"Any variant";
+ const delivery=verification?(verification.status==="completed"&&verification.conclusion==="success"?"Verified for "+selectedVariantLabel+" against Flagsmith warehouse results · Run #"+verification.run_number:verification.status==="completed"?"Not verified for "+selectedVariantLabel+" · "+verification.conclusion+" · Run #"+verification.run_number:"Verification "+verification.status+" · Run #"+verification.run_number):"Not yet verified for "+selectedVariantLabel+" — send one conversion from an enrolled visitor, then verify";
  rows.push(row("Conversion delivery",delivery));
  box.innerHTML=rows.join("");
  const notice=$("event-verification-notice"),button=$("verify-event-delivery");
@@ -205,16 +209,16 @@ function updateEvidence(runs,startRuns){
   if(!latestProvisioning||!started){button.disabled=true;notice.textContent="Available after this provisioning result has a successful, matching experiment start.";return;}
   const inProgress=verification&&verification.status!=="completed";
   const alreadyVerified=verification?.status==="completed"&&verification.conclusion==="success";
-  button.disabled=Boolean(waitingForVerificationRun)||Boolean(inProgress)||Boolean(alreadyVerified)||!token;
-  button.textContent=waitingForVerificationRun?"Waiting for verification run…":inProgress?"Event verification running…":alreadyVerified?"Conversion verified":"Verify exact event delivery";
+  button.disabled=Boolean(waitingForVerificationRun)||Boolean(inProgress)||!token;
+  button.textContent=waitingForVerificationRun?"Waiting for verification run…":inProgress?"Variant verification running…":alreadyVerified?"Verify "+selectedVariantLabel.toLowerCase()+" again":(selectedVariant==="any"?"Verify exact event delivery":"Verify "+selectedVariantLabel.toLowerCase()+" conversion");
   notice.textContent=waitingForVerificationRun
-   ?"GitHub accepted the verification request. FlagPilot is waiting for the matching run to appear before displaying its result."
+   ?"FlagPilot has submitted the "+selectedVariantLabel.toLowerCase()+" check and is waiting for its result."
    :verification?.status==="completed"&&verification.conclusion==="success"
-    ?"Verified: Flagsmith has fresh warehouse-backed conversions for the exact approved metric. Open verification Run #"+verification.run_number+" for the event, exposure and conversion evidence."
+    ?"Previous check verified: fresh Flagsmith warehouse results contain a post-exposure conversion for "+selectedVariantLabel.toLowerCase()+". You can run this check again after testing more enrolled visitors; the summary reports the latest cumulative counts."
     :verification?.status==="completed"
-     ?"Verification did not pass ("+verification.conclusion+"). Read the linked workflow summary, wait for ingestion/cooldown, then retry."
-     :inProgress?"FlagPilot is checking the exact metric and warehouse results in Run #"+verification.run_number+"."
-     :"After a successful start, send one conversion from the enrolled Demo Store identity. Allow about a minute for ingestion before running this check.";
+     ?"The "+selectedVariantLabel.toLowerCase()+" check did not pass ("+verification.conclusion+"). Review the result, allow ingestion/cooldown, and only retry with a new enrolled visitor if needed."
+     :inProgress?"FlagPilot is checking the exact metric and "+selectedVariantLabel.toLowerCase()+" conversion in Run #"+verification.run_number+"."
+     :"After sending one conversion from an enrolled "+selectedVariantLabel.toLowerCase()+" visitor, allow about a minute for warehouse ingestion and run this check.";
  }
 }
 function relevantStartRuns(runs){
@@ -362,7 +366,7 @@ async function refresh(){
     try{const jobs=await gh("/repos/"+REPO+"/actions/runs/"+run.id+"/jobs?per_page=20");const current=(jobs.jobs||[]).find(job=>job.status==="in_progress"||job.status==="queued"||job.status==="waiting");if(current)jobText=current.name+" · "+current.status;}
     catch(error){if(!jobText)jobText="Workflow is running";}
    }
-   const label=run.path.includes("/ci.yml")?"Main CI":run.path.includes("review-pull-request")?"AI engineering review":run.path.includes("promote-pr-review")?"PR promotion · Create draft":run.path.includes("start-experiment")?"Start verified experiment":run.path.includes("plan-and-create")?"Plan and create experiment":run.path.includes("plan-only")?"Generate AI proposal":run.path.includes("setup-flagsmith")?"Set up Flagsmith":"Deploy FlagPilot console";
+   const label=run.path.includes("/ci.yml")?"Main CI":run.path.includes("review-pull-request")?"AI engineering review":run.path.includes("promote-pr-review")?"PR promotion · Create draft":run.path.includes("verify-experiment-results")?"Conversion verification · "+(String(run.display_title||"").includes("variant-treatment")?"Treatment":String(run.display_title||"").includes("variant-control")?"Control":"Overall"):run.path.includes("start-experiment")?"Start verified experiment":run.path.includes("plan-and-create")?"Plan and create experiment":run.path.includes("plan-only")?"Generate AI proposal":run.path.includes("setup-flagsmith")?"Set up Flagsmith":"Deploy FlagPilot console";
    const duplicate=duplicateStart&&run.id===duplicateStart.id;
    const state=duplicate?"Duplicate request · earlier start succeeded":run.status==="completed"?(run.conclusion==="success"?"Completed successfully":"Completed · "+String(run.conclusion||"unknown")):pending.length?"Waiting for protected approval":run.status;
    const approvals=pending.map(item=>{
@@ -416,19 +420,21 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
  if(!successfulStart){notice.textContent="No successful start run matching this provisioning record is available. No verification was submitted.";return;}
  const startRunId=String(successfulStart.id);
  if(!/^[1-9][0-9]*$/.test(provisionRunId)||!/^[1-9][0-9]*$/.test(experimentId)||!/^[1-9][0-9]*$/.test(startRunId)){notice.textContent="The provisioning, experiment or start run ID is invalid.";return;}
- const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+startRunId;
+ const expectedVariant=String($("verify-expected-variant")?.value||"any");
+ const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+startRunId+" · variant-"+expectedVariant;
  button.disabled=true;button.textContent="Checking verification requests…";
  try{
   const existing=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
   const same=(existing.workflow_runs||[]).find(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.display_title===title&&run.status!=="completed");
   if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
-  await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId}})});
-  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,requestedAt:Date.now()};
-  notice.textContent="Exact event verification submitted. FlagPilot will validate the successful provisioning/start provenance, re-read the live metric, refresh the experiment results and require warehouse-backed exposures and conversions.";
+  await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId,expected_variant:expectedVariant}})});
+  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,expectedVariant,requestedAt:Date.now()};
+  notice.textContent="The "+(expectedVariant==="any"?"overall":expectedVariant)+" conversion verification was submitted. FlagPilot will check fresh warehouse results and require a post-exposure conversion in the selected variant.";
   button.textContent="Verification submitted";
   startMonitoring();await refresh();
  }catch(error){lastEventVerificationRequest=null;notice.textContent="Verification request failed: "+error.message;button.disabled=false;button.textContent="Verify exact event delivery";}
 });
+$("verify-expected-variant").addEventListener("change",async()=>{lastEvidenceSignature=null;await refresh();});
 $("refresh").addEventListener("click",async()=>{const button=$("refresh"),label=button.textContent;button.disabled=true;button.textContent="Refreshing…";try{await refresh();}finally{button.disabled=false;button.textContent=label;}});$("start-form").addEventListener("submit",async e=>{
  e.preventDefault();
  const startNotice=$("start-notice"),button=$("start-form").querySelector("button[type=submit]");

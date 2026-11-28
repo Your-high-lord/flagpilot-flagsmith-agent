@@ -1,5 +1,5 @@
 name: FlagPilot · Verify exact conversion delivery
-run-name: "FlagPilot verify events · provision-${{ inputs.provision_run_id }} · experiment-${{ inputs.experiment_id }} · start-${{ inputs.start_run_id }}"
+run-name: "FlagPilot verify events · provision-${{ inputs.provision_run_id }} · experiment-${{ inputs.experiment_id }} · start-${{ inputs.start_run_id }} · variant-${{ inputs.expected_variant }}"
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +15,15 @@ on:
         description: Successful protected FlagPilot start workflow run ID
         required: true
         type: string
+      expected_variant:
+        description: Variant that must contain a post-exposure conversion
+        required: true
+        type: choice
+        options:
+          - any
+          - control
+          - treatment
+        default: treatment
 permissions:
   actions: read
   contents: read
@@ -144,5 +153,6 @@ jobs:
           EXPERIMENT_ID: ${{ inputs.experiment_id }}
           PROVISION_RUN_ID: ${{ inputs.provision_run_id }}
           START_RUN_ID: ${{ inputs.start_run_id }}
+          EXPECTED_VARIANT: ${{ inputs.expected_variant }}
           PROVISION_RESULT_PATH: artifacts/provision-result.json
         run: npm run verify:event-delivery
