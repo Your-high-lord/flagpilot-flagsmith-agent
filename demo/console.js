@@ -169,8 +169,7 @@ function updateEvidence(runs,startRuns){
  const deploy=runs.filter(run=>run.path===".github/workflows/deploy-demo.yml"&&run.head_branch==="main").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
  const provisionRunId=String(latestProvisioning?.run?.id||"");
  const experimentId=String(latestProvisioning?.artifact?.result?.experiment?.id||"");
- const expectedStartTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
- const matchingStartRuns=startRuns.filter(run=>run.path===".github/workflows/start-experiment.yml"&&String(run.display_title||"")===expectedStartTitle);
+ const matchingStartRuns=startRuns;
  const started=matchingStartRuns.filter(run=>run.status==="completed"&&run.conclusion==="success").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
  const pending=matchingStartRuns.find(run=>run.status!=="completed");
  const verifyRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.head_branch==="main"&&Boolean(started)&&String(run.display_title||"")==="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+String(started.id))
@@ -223,8 +222,15 @@ function relevantStartRuns(runs){
  const provisionRunId=String(latestProvisioning?.run?.id||"");
  if(!experimentId||!provisionRunId)return [];
  const expectedTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
- return runs.filter(run=>run.path===".github/workflows/start-experiment.yml"&&String(run.display_title||"")===expectedTitle)
-  .sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
+ const legacyTitle="FlagPilot · Start verified experiment (second approval)";
+ const since=Date.parse(latestProvisioning?.artifact?.createdAt||latestProvisioning?.run?.publishedAt||"");
+ return runs.filter(run=>{
+  if(run.path!==".github/workflows/start-experiment.yml")return false;
+  const title=String(run.display_title||"");
+  if(title===expectedTitle)return true;
+  // Legacy runs are candidates only; the verification workflow proves their artifact identity byte-for-byte.
+  return title===legacyTitle&&Number.isFinite(since)&&Date.parse(run.created_at)>=since;
+ }).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at));
 }
 function updateTimeline(startRuns){
  const successfulRuns=startRuns.filter(run=>run.status==="completed"&&run.conclusion==="success");
@@ -406,9 +412,8 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
  if(!token){notice.textContent="Connect GitHub first. No verification workflow was submitted.";return;}
  if(!latestProvisioning){notice.textContent="No verified provisioning artifact is available.";return;}
  const provisionRunId=String(latestProvisioning.run.id),experimentId=String(latestProvisioning.artifact.result.experiment.id);
- const expectedStartTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
- const successfulStart=latestStartRuns.filter(run=>run.path===".github/workflows/start-experiment.yml"&&String(run.display_title||"")===expectedStartTitle&&run.status==="completed"&&run.conclusion==="success").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
- if(!successfulStart){notice.textContent="No successful start run matching this exact provisioning run and experiment is available. No verification was submitted.";return;}
+ const successfulStart=latestStartRuns.filter(run=>run.status==="completed"&&run.conclusion==="success").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+ if(!successfulStart){notice.textContent="No successful start run matching this provisioning record is available. No verification was submitted.";return;}
  const startRunId=String(successfulStart.id);
  if(!/^[1-9][0-9]*$/.test(provisionRunId)||!/^[1-9][0-9]*$/.test(experimentId)||!/^[1-9][0-9]*$/.test(startRunId)){notice.textContent="The provisioning, experiment or start run ID is invalid.";return;}
  const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+startRunId;
