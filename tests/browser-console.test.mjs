@@ -889,3 +889,88 @@ test("dashboard does not attribute an older provisioning artifact to a newer fai
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+
+test("dashboard reports the exact failed PR-promotion stage against the review run",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","fake-token");
+   sessionStorage.setItem("flagpilot-promotion-review-run-id","46169935034");
+  });
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46180000003,run_number:26,path:".github/workflows/promote-pr-review.yml",
+     display_title:"FlagPilot PR promotion · review-run #46169935034",
+     head_branch:"main",status:"completed",conclusion:"failure",created_at:"2026-11-29T00:50:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000003"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000003/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"Create Flagsmith draft after human approval",conclusion:"failure",
+     steps:[{name:"Recheck source PR after approval and immediately before provisioning",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText(/PR promotion Run #26 failed/).waitFor();
+  const notice=await page.locator("#promote-notice").innerText();
+  assert.match(notice,/Recheck source PR after approval and immediately before provisioning/);
+  assert.match(notice,/actions\/runs\/46180000003/);
+  assert.match(notice,/do not assume a failed workflow created no resources/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("execution timeline maps PR promotion preparation and protected creation jobs",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46180000004,run_number:27,path:".github/workflows/promote-pr-review.yml",
+     display_title:"FlagPilot PR promotion · review-run #46169935034",
+     head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T00:55:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000004"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000004/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[
+     {name:"Verify review and prepare experiment proposal",status:"completed",conclusion:"success",steps:[]},
+     {name:"Publish validated experiment proposal in FlagPilot",status:"completed",conclusion:"success",steps:[]},
+     {name:"Create Flagsmith draft after human approval",status:"completed",conclusion:"success",steps:[
+      {name:"Read-only Flagsmith preflight",conclusion:"success"},
+      {name:"Provision real Flagsmith resources",conclusion:"success"}
+     ]},
+     {name:"Publish verified provisioning result to FlagPilot",status:"completed",conclusion:"success",steps:[]}
+    ]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#stage-resources-verified span")?.textContent==="Passed");
+  assert.equal(await page.locator("#stage-plan-generated span").innerText(),"Passed");
+  assert.equal(await page.locator("#stage-plan-published span").innerText(),"Passed");
+  assert.equal(await page.locator("#stage-create-approval span").innerText(),"Passed");
+  assert.equal(await page.locator("#stage-resources-created span").innerText(),"Created");
+  assert.equal(await page.locator("#stage-resources-verified span").innerText(),"Passed");
+  assert.match(await page.locator("#live-status").innerText(),/PR promotion/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
