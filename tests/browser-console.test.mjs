@@ -974,3 +974,45 @@ test("execution timeline maps PR promotion preparation and protected creation jo
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+
+test("dashboard matches PR-promotion runs by reviewed run ID and shows the failing step",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","fake-token");
+   sessionStorage.setItem("flagpilot-review-requested-at",String(Date.parse("2026-11-26T12:00:00.000Z")));
+   sessionStorage.setItem("flagpilot-review-requested-url","https://github.com/example/app/pull/12");
+   sessionStorage.setItem("flagpilot-promotion-review-run-id","12345");
+  });
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{
+     id:46183000001,run_number:300,path:".github/workflows/promote-pr-review.yml",
+     display_title:"FlagPilot PR promotion · review-run #12345",head_branch:"main",
+     status:"completed",conclusion:"failure",created_at:"2026-11-29T01:00:00Z",
+     html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46183000001"
+    }]})});return;
+   }
+   if(path.endsWith("/actions/runs/46183000001/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"Verify review and prepare experiment proposal",conclusion:"failure",
+     steps:[{name:"Convert eligible review to validated proposal",conclusion:"failure"}]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText(/PR promotion Run #300 failed/).waitFor();
+  const notice=await page.locator("#promote-notice").innerText();
+  assert.match(notice,/Convert eligible review to validated proposal/);
+  assert.match(notice,/actions\/runs\/46183000001/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
