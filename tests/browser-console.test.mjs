@@ -97,9 +97,9 @@ test("dashboard blocks promotion when deterministic source evidence is missing",
   await page.goto(url);await page.getByText("Example checkout change").waitFor();
   assert.equal(await page.locator("#promotion-confirm").isDisabled(),true,"confirmation must be disabled for an ineligible review");
   assert.equal(await page.locator("#promote-form button").isDisabled(),true,"promotion submission must be disabled for an ineligible review");
-  await page.locator("#promote-form button").click();
-  await page.getByText(/Promotion blocked:/).waitFor();
-  assert.equal(dispatchCount,0);
+  await page.locator("#promote-form").evaluate(form=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  await page.getByText(/No workflow was submitted because this PR review is not eligible for promotion/).waitFor();
+  assert.equal(dispatchCount,0,"an ineligible review must never dispatch the protected promotion workflow");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -132,8 +132,8 @@ test("dashboard blocks missing metric, incomplete AI evidence, and inapplicable 
    await page.getByText("Example checkout change").waitFor();
    assert.equal(await page.locator("#promotion-confirm").isDisabled(),true,"ineligible report must disable confirmation");
    assert.equal(await page.locator("#promote-form button").isDisabled(),true,"ineligible report must disable promotion");
-   await page.locator("#promote-form button").click();
-   await page.getByText(/Promotion blocked:/).waitFor();
+   await page.locator("#promote-form").evaluate(form=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+   await page.getByText(/No workflow was submitted because this PR review is not eligible for promotion/).waitFor();
   }
   assert.equal(dispatchCount,0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -715,5 +715,31 @@ test("a second start approval is blocked when an earlier start for the current p
   await page.getByText("Duplicate start request").waitFor();
   assert.equal(await page.locator("[data-approve-run='102']").count(),0);
   assert.match(await page.locator(".duplicate-warning").innerText(),/Do not approve this second request/i);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("warehouse diagnostic returns to the embedded live store, not the control-plane dashboard",async()=>{
+ const {server,url}=await fixtureServer();
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.goto(new URL("warehouse-check.html",url).href);
+  assert.equal(await page.locator(".brand").getAttribute("href"),"store.html");
+  assert.equal(await page.locator("footer a").innerText(),"Back to demo");
+  assert.equal(await page.locator("footer a").getAttribute("href"),"store.html");
+
+  await page.locator("footer a").click();
+  await page.waitForURL(/\\/store\\.html$/);
+  await page.locator("#conversion-button").waitFor();
+  assert.equal(await page.locator("#live-demo-frame").count(),0,"returning inside the SDK frame must not nest the control plane");
+  assert.equal(await page.locator(".sidebar").count(),0,"the control-plane navigation must not be rendered inside the demo frame");
+
+  await page.goto(new URL("warehouse-check.html",url).href);
+  await page.locator(".brand").click();
+  await page.waitForURL(/\\/store\\.html$/);
+  await page.locator("#conversion-button").waitFor();
+  assert.equal(await page.locator("#live-demo-frame").count(),0);
+  assert.equal(await page.locator(".sidebar").count(),0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
