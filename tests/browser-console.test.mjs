@@ -247,9 +247,9 @@ test("controlled store demo sends the exact provisioned synthetic conversion eve
   await page.getByText("ENROLLED",{exact:true}).waitFor();
   assert.equal(await page.locator("#connection-badge").innerText(),"ENROLLED");
   await page.locator("#conversion-button").click();
-  await page.getByText("One synthetic conversion attempt 'demo_signup_completed' was flushed").waitFor();
+  await page.getByText("One synthetic conversion attempt 'checkout_completed' was flushed").waitFor();
   const calls=await page.evaluate(()=>window.__flagpilotSdkCalls);
-  assert.deepEqual(calls.find(call=>call[0]==="trackEvent"),["trackEvent","demo_signup_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]);
+  assert.deepEqual(calls.find(call=>call[0]==="trackEvent"),["trackEvent","checkout_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]);
   assert.ok(calls.some(call=>call[0]==="flushEvents"));
   assert.equal(calls.filter(call=>call[0]==="trackEvent").length,1);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -412,7 +412,7 @@ test("legacy saved event names cannot override the latest provisioned metric eve
     environmentKey:"public-development-sdk-key",
     featureName:"fp_signup_button_label_8d4d6f",
     controlLabel:"Start free trial",
-    eventName:"checkout_completed"
+    eventName:"demo_signup_completed"
    }));
    window.__flagpilotSdkCalls=[];
    window.flagsmith={
@@ -425,18 +425,18 @@ test("legacy saved event names cannot override the latest provisioned metric eve
   });
   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
   await page.goto(new URL("store.html",url).href);
-  assert.equal(await page.locator("#event-name").inputValue(),"demo_signup_completed","legacy saved event name must not appear as the active metric");
+  assert.equal(await page.locator("#event-name").inputValue(),"checkout_completed","the active metric event must come from latest provisioning, not stale local storage");
   assert.equal(await page.locator("#event-name").isEditable(),false);
-  assert.equal(await page.locator("#feature-name").inputValue(),"fp_signup_button_label_8d4d6f","other saved settings should still restore");
+  assert.equal(await page.locator("#feature-name").inputValue(),"fp_checkout","the feature must match the latest provisioning artifact");
   await page.locator("#connect-form button[type=submit]").click();
   await page.getByText("ENROLLED",{exact:true}).waitFor();
   assert.equal(await page.locator("#connection-badge").innerText(),"ENROLLED");
   const savedConfig=await page.evaluate(()=>JSON.parse(localStorage.getItem("flagpilot-demo-config-v1")));
-  assert.equal(savedConfig.eventName,"demo_signup_completed","connecting must overwrite the legacy event name with the fixed metric");
+  assert.equal(savedConfig.eventName,"checkout_completed","connecting must persist the exact provisioned event name");
   await page.locator("#conversion-button").click();
-  await page.getByText("One synthetic conversion attempt 'demo_signup_completed' was flushed").waitFor();
+  await page.getByText("One synthetic conversion attempt 'checkout_completed' was flushed").waitFor();
   const tracked=await page.evaluate(()=>window.__flagpilotSdkCalls);
-  assert.deepEqual(tracked,[["demo_signup_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]],"the exact event shown in the UI must be the event actually tracked");
+  assert.deepEqual(tracked,[["checkout_completed",{metadata:{source:"flagpilot_demo",synthetic:true}}]],"the exact event shown in the UI must be the event actually tracked");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 test("rejects hidden Unicode in the Environment Key before calling the Flagsmith SDK",async()=>{
