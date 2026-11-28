@@ -171,7 +171,7 @@ function updateEvidence(runs,startRuns){
  const pending=startRuns.find(run=>run.status!=="completed");
  const provisionRunId=String(latestProvisioning?.run?.id||"");
  const experimentId=String(latestProvisioning?.artifact?.result?.experiment?.id||"");
- const verifyRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.head_branch==="main"&&String(run.display_title||"").startsWith("FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"))
+ const verifyRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.head_branch==="main"&&Boolean(started)&&String(run.display_title||"")==="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+String(started.id))
   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
  const verification=verifyRuns[0]||null;
  const evidence={
@@ -197,8 +197,9 @@ function updateEvidence(runs,startRuns){
  if(notice&&button){
   if(!latestProvisioning||!started){button.disabled=true;notice.textContent="Available after this provisioning result has a successful, matching experiment start.";return;}
   const inProgress=verification&&verification.status!=="completed";
-  button.disabled=Boolean(inProgress)||!token;
-  button.textContent=inProgress?"Event verification running…":"Verify exact event delivery";
+  const alreadyVerified=verification?.status==="completed"&&verification.conclusion==="success";
+  button.disabled=Boolean(inProgress)||Boolean(alreadyVerified)||!token;
+  button.textContent=inProgress?"Event verification running…":alreadyVerified?"Conversion verified":"Verify exact event delivery";
   notice.textContent=verification?.status==="completed"&&verification.conclusion==="success"
    ?"Verified: Flagsmith has fresh warehouse-backed conversions for the exact approved metric. Open verification Run #"+verification.run_number+" for the event, exposure and conversion evidence."
    :verification?.status==="completed"
