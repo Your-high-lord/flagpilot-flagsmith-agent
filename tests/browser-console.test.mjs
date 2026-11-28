@@ -1078,7 +1078,7 @@ test("dashboard triggers exact event verification only for the matching successf
   await page.waitForFunction(()=>document.querySelector("#verify-event-delivery")?.disabled===false);
   assert.equal(await page.locator("#verify-expected-variant").inputValue(),"treatment","treatment verification should be the default next check");
   await page.locator("#verify-event-delivery").click();
-  await page.getByText(/treatment conversion verification was submitted/).waitFor();
+  await page.getByText(/submitted the treatment check and is waiting for its result/).waitFor();
   assert.equal(dispatches.length,1);
   assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001",expected_variant:"treatment"});
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
