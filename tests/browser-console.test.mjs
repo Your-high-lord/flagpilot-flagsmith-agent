@@ -95,9 +95,10 @@ test("dashboard blocks promotion when deterministic source evidence is missing",
    await route.fulfill({status:204,body:""});
   });
   await page.goto(url);await page.getByText("Example checkout change").waitFor();
-  await page.locator("#promotion-confirm").check();
+  assert.equal(await page.locator("#promotion-confirm").isDisabled(),true,"confirmation must be disabled for an ineligible review");
+  assert.equal(await page.locator("#promote-form button").isDisabled(),true,"promotion submission must be disabled for an ineligible review");
   await page.locator("#promote-form button").click();
-  await page.getByText(/Not eligible:/).waitFor();
+  await page.getByText(/Promotion blocked:/).waitFor();
   assert.equal(dispatchCount,0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
@@ -129,9 +130,10 @@ test("dashboard blocks missing metric, incomplete AI evidence, and inapplicable 
   for(const mutate of cases){
    mutate();await page.goto(url);
    await page.getByText("Example checkout change").waitFor();
-   await page.locator("#promotion-confirm").check();
+   assert.equal(await page.locator("#promotion-confirm").isDisabled(),true,"ineligible report must disable confirmation");
+   assert.equal(await page.locator("#promote-form button").isDisabled(),true,"ineligible report must disable promotion");
    await page.locator("#promote-form button").click();
-   await page.getByText(/Not eligible:/).waitFor();
+   await page.getByText(/Promotion blocked:/).waitFor();
   }
   assert.equal(dispatchCount,0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
