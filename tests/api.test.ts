@@ -29,6 +29,15 @@ test("Flagsmith API refuses URL userinfo even when the origin matches",async()=>
 test("Flagsmith API rejects non-HTTPS configured origins",()=>{
  assert.throws(()=>new FlagsmithApi({apiKey:"test",environmentKey:"env",apiUrl:"http://api.flagsmith.com"}),/HTTPS/);
 });
+test("Flagsmith API requests refuse redirects while carrying management credentials",async()=>{
+ const original=globalThis.fetch;let redirect:string|undefined;
+ globalThis.fetch=async(_input,init)=>{redirect=init?.redirect;return new Response(JSON.stringify([]),{status:200,headers:{"content-type":"application/json"}});};
+ try{
+  const api=new FlagsmithApi({apiKey:"test",environmentKey:"env"});
+  await api.experiments();
+  assert.equal(redirect,"error");
+ }finally{globalThis.fetch=original;}
+});
 test("Flagsmith resource lookup follows every same-origin pagination page",async()=>{
  const original=globalThis.fetch;const urls:string[]=[];
  globalThis.fetch=async(input,init)=>{const url=String(input);urls.push(url);return new Response(JSON.stringify(urls.length===1?{results:[{id:1}],next:"https://api.flagsmith.com/api/v1/environments/env/experiments/?page=2"}:{results:[{id:2}],next:null}),{status:200,headers:{"content-type":"application/json"}});};
