@@ -84,8 +84,8 @@ export function validatePrReview(value:unknown,changedFiles:string[]):PrReview {
     else if(rawPatch.length>20000)patchProblem="the suggested patch exceeds the 20 KB safety limit.";
     else if(rawPatch.includes("GIT binary patch")||rawPatch.includes("\\0"))patchProblem="binary patches are not supported.";
     else{
-      const oldPaths=[...rawPatch.matchAll(/^--- a\\/([^\\r\\n]+)$/gm)].map(match=>match[1]!);
-      const newPaths=[...rawPatch.matchAll(/^\\+\\+\\+ b\\/([^\\r\\n]+)$/gm)].map(match=>match[1]!);
+      const oldPaths=[...rawPatch.matchAll(/^--- a\/([^\r\n]+)$/gm)].map(match=>match[1]!);
+      const newPaths=[...rawPatch.matchAll(/^\+\+\+ b\/([^\r\n]+)$/gm)].map(match=>match[1]!);
       const hasHunk=/^@@(?: |$)/m.test(rawPatch);
       if(oldPaths.length!==1||newPaths.length!==1||oldPaths[0]!==newPaths[0])patchProblem="the diff must contain exactly one matching old/new file pair.";
       else if(!changedFiles.includes(oldPaths[0]!))patchProblem="the diff target is not one of the files changed in the reviewed pull request.";
