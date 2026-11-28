@@ -227,6 +227,7 @@ jobs:
           jq --arg runId "$RUN_ID" --arg workflow "$WORKFLOW_NAME" --arg headSha "$HEAD_SHA" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
             {
               run: {id: ($runId|tonumber), workflow: $workflow, headSha: $headSha, publishedAt: $publishedAt},
+              requestId: (.requestId // "manual"),
               artifact: {
                 target: {projectId: .target.projectId},
                 proposal: .proposal,

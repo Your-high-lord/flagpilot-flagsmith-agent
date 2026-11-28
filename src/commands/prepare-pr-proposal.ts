@@ -5,7 +5,7 @@ import {assertSourcePullRequestCurrent} from "../domain/pr-source-current.js";
 
 function required(name:string):string{const value=process.env[name]?.trim();if(!value)throw new Error(`${name} is required.`);return value;}
 function numeric(name:string):number{const raw=required(name);if(!/^\d+$/.test(raw))throw new Error(`${name} must be a whole number.`);const value=Number(raw);if(!Number.isSafeInteger(value))throw new Error(`${name} is outside the safe integer range.`);return value;}
-const repository=required("GITHUB_REPOSITORY");
+const repositoryFullName=required("GITHUB_REPOSITORY");
 const reviewRunId=numeric("REVIEW_RUN_ID");
 const rolloutPercentage=numeric("ROLLOUT_PERCENTAGE");
 const timeframeDays=numeric("TIMEFRAME_DAYS");
@@ -28,18 +28,19 @@ const token=selectGitHubApiToken({
   publicToken:process.env.PUBLIC_GITHUB_TOKEN
 });
 const githubGet=createGitHubApiClient(token);
-const repository=await githubGet<{default_branch?:string}>(`https://api.github.com/repos/${targetRepository}`);
-if(!repository.default_branch)throw new Error("Could not recheck the source repository default branch.");
+const repositoryMetadata=await githubGet<{default_branch?:string}>(`https://api.github.com/repos/${targetRepository}`);
+if(!repositoryMetadata.default_branch)throw new Error("Could not recheck the source repository default branch.");
 const current=await githubGet<{state?:string;draft?:boolean;head?:{sha?:string};base?:{sha?:string;ref?:string}}>(`https://api.github.com/repos/${targetRepository}/pulls/${match[3]}`);
 assertSourcePullRequestCurrent({
   headSha:pr.headSha,
   baseSha:pr.baseSha,
   baseRef:typeof pr.baseRef==="string"?pr.baseRef:"",
   defaultBranch:typeof pr.defaultBranch==="string"?pr.defaultBranch:""
-},{...current,defaultBranch:repository.default_branch});
+},{...current,defaultBranch:repositoryMetadata.default_branch});
+if(!current.head?.sha||!current.base?.sha)throw new Error("The source PR recheck omitted head/base commit SHAs; refusing promotion.");
 const evidence=record.instrumentationEvidence as import("../domain/instrumentation-evidence.js").InstrumentationSourceEvidence|undefined;
 if(!evidence)throw new Error("The PR review report has no deterministic instrumentation source evidence.");
-const prepared=prepareProposalFromReview(report,{reviewRunId,repositoryFullName:repository,rolloutPercentage,timeframeDays,currentHeadSha:current.head.sha!,currentBaseSha:current.base.sha!,sourceEvidence:evidence});
+const prepared=prepareProposalFromReview(report,{reviewRunId,repositoryFullName,rolloutPercentage,timeframeDays,currentHeadSha:current.head.sha,currentBaseSha:current.base.sha,sourceEvidence:evidence});
 await mkdir("artifacts",{recursive:true});
 const requestId=typeof record.requestId==="string"?record.requestId:"manual";
 if(!/^[A-Za-z0-9._-]{1,80}$/.test(requestId))throw new Error("Source review request ID is invalid.");
@@ -47,7 +48,7 @@ await writeFile("artifacts/plan.json",JSON.stringify({requestId,proposal:prepare
 const lines=[
 "## FlagPilot · PR review approved for Flagsmith provisioning",
 `- **Source PR:** [${prepared.source.pullRequestTitle}](${prepared.source.pullRequestUrl})`,
-`- **Review run:** [#${prepared.source.reviewRunId}](https://github.com/${repository}/actions/runs/${prepared.source.reviewRunId})`,
+`- **Review run:** [#${prepared.source.reviewRunId}](https://github.com/${repositoryFullName}/actions/runs/${prepared.source.reviewRunId})`,
 `- **Feature flag:** \`${prepared.proposal.featureName}\``,
 `- **Control:** ${prepared.proposal.controlLabel}`,
 `- **Treatment:** ${prepared.proposal.treatment.value} (${prepared.proposal.treatment.allocation}%)`,
