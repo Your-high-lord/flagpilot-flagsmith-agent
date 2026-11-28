@@ -1062,7 +1062,10 @@ test("dashboard triggers exact event verification only for the matching successf
    const request=route.request(),path=new URL(request.url()).pathname;
    if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
     const title="FlagPilot start · provision-45912345678 · experiment-596";
-    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:title,head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46160000001"}]})});return;
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:title,head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46160000001"},
+     {id:46160000002,run_number:1,path:".github/workflows/verify-experiment-results.yml",display_title:"FlagPilot verify events · provision-45912345678 · experiment-596 · start-46160000001",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:05:00Z"}
+    ]})});return;
    }
    if(path.endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&request.method()==="POST"){
     dispatches.push(request.postDataJSON());await route.fulfill({status:204,body:""});return;
@@ -1073,9 +1076,10 @@ test("dashboard triggers exact event verification only for the matching successf
   });
   await page.goto(url);
   await page.waitForFunction(()=>document.querySelector("#verify-event-delivery")?.disabled===false);
+  assert.equal(await page.locator("#verify-expected-variant").inputValue(),"treatment","treatment verification should be the default next check");
   await page.locator("#verify-event-delivery").click();
-  await page.getByText(/GitHub accepted the verification request/).waitFor();
+  await page.getByText(/treatment conversion verification was submitted/).waitFor();
   assert.equal(dispatches.length,1);
-  assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001"});
+  assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001",expected_variant:"treatment"});
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
