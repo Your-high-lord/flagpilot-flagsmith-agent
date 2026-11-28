@@ -234,7 +234,7 @@ async function refresh(){
    const approvals=pending.map(item=>{
     const env=item.environment||{},name=String(env.name||""),id=Number(env.id);
     if(!["flagsmith-create","flagsmith-start"].includes(name)||!Number.isSafeInteger(id))return "<p class='workflow-error'>Protected deployment pending; unsupported environment.</p>";
-    if(duplicate&&name==="flagsmith-start")return "<div class='approval-inline duplicate-warning'><b>Duplicate start request blocked</b><p>An earlier start run already verified this experiment as running. Do not approve this second request. Cancel the duplicate workflow.</p></div>";
+    if(duplicate&&name==="flagsmith-start")return "<div class='approval-inline duplicate-warning'><b>Duplicate start request</b><p>An earlier start run already verified this experiment as running. Do not approve this second request. Cancel the duplicate workflow.</p></div>";
     if(name==="flagsmith-start"&&!latestProvisioning)return "<div class='approval-inline duplicate-warning'><b>Approval blocked · provisioning evidence unavailable</b><p>FlagPilot cannot verify which experiment this start request targets. Do not approve it. Restore or republish the verified provisioning result, then refresh this page.</p></div>";
     if(item.current_user_can_approve===true)return "<div class='approval-inline'><b>Approval required · "+esc(name)+"</b><p>This button submits a real GitHub Environment approval; it does not bypass protection.</p><button class='button primary' data-approve-run='"+esc(run.id)+"' data-environment-id='"+esc(id)+"' data-environment-name='"+esc(name)+"'>Approve "+esc(name)+"</button></div>";
     return "<div class='approval-inline'><b>Waiting for an eligible reviewer · "+esc(name)+"</b></div>";
