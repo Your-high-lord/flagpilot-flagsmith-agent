@@ -224,7 +224,7 @@ test("integration status cards never overlap copy or overflow at desktop, tablet
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
-test("controlled store demo sends the exact fixed synthetic conversion event only after enrollment",async()=>{
+test("controlled store demo sends the exact provisioned synthetic conversion event only after enrollment",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
@@ -240,7 +240,7 @@ test("controlled store demo sends the exact fixed synthetic conversion event onl
   });
   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
   await page.goto(new URL("store.html",url).href);
-  assert.equal(await page.locator("#event-name").inputValue(),"demo_signup_completed");
+  assert.equal(await page.locator("#event-name").inputValue(),"checkout_completed");
   assert.equal(await page.locator("#event-name").isEditable(),false);
   await page.locator("#environment-key").fill("public-development-sdk-key");
   await page.locator("#connect-form button[type=submit]").click();
@@ -375,7 +375,7 @@ test("IndexedDB reservation prevents duplicate conversion attempts across two ta
    const flushed=records.filter(call=>call.kind==="flushEvents");
    assert.equal(tracked.length,1,`round ${round+1}: exactly one SDK conversion may be sent for the shared identity`);
    assert.equal(flushed.length,1,`round ${round+1}: exactly one SDK flush must follow the conversion`);
-   assert.equal(tracked[0].name,"demo_signup_completed");
+   assert.equal(tracked[0].name,"checkout_completed");
    assert.equal(tracked[0].identity,identity);
    assert.equal(flushed[0].identity,identity);
   }
@@ -403,7 +403,7 @@ test("controlled store demo never sends a conversion for an identity outside the
   assert.deepEqual(await page.evaluate(()=>window.__flagpilotSdkCalls),[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
-test("legacy saved event names cannot override the fixed demo metric or the event sent to Flagsmith",async()=>{
+test("legacy saved event names cannot override the latest provisioned metric event",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();
@@ -1077,27 +1077,5 @@ test("dashboard triggers exact event verification only for the matching successf
   await page.getByText(/Exact event verification submitted/).waitFor();
   assert.equal(dispatches.length,1);
   assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001"});
- }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
-});
-
-test("SDK demo sends the exact event name attached to the latest provisioned metric",async()=>{
- const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
- try{
-  const page=await browser.newPage();
-  await page.addInitScript(()=>{
-   window.__flagpilotTrackedEvents=[];
-   window.flagsmith={
-    async init(){},async identify(){},
-    getExperimentFlag(name){return{enabled:true,value:"control",experiment:{id:596,name:"Checkout test",inExperiment:true}}},
-    trackEvent(name){window.__flagpilotTrackedEvents.push(name);},
-    async flushEvents(){}
-   };
-  });
-  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
-  await page.goto(new URL("store.html",url).href);
-  await page.waitForFunction(()=>document.querySelector("#event-name")?.value==="checkout_completed"&&document.querySelector("#conversion-button")?.disabled===false);
-  await page.locator("#conversion-button").click();
-  await page.waitForFunction(()=>document.querySelector("#result-event")?.textContent==="SDK flush completed");
-  assert.deepEqual(await page.evaluate(()=>window.__flagpilotTrackedEvents),["checkout_completed"]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
