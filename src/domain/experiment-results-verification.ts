@@ -63,7 +63,7 @@ export interface RefreshVerificationOptions {
 const delay=(milliseconds:number)=>new Promise<void>(resolve=>setTimeout(resolve,milliseconds));
 /** Request one warehouse refresh and poll the asynchronous Flagsmith result. */
 export async function refreshAndVerifyExperimentResults(api:ExperimentResultsReader,expected:ExpectedExperimentResults,options:RefreshVerificationOptions={}):Promise<ExperimentResultsEvidence> {
-  const requestedAt=options.requestedAt??new Date().toISOString(),intervalMs=options.intervalMs??10_000,maxAttempts=options.maxAttempts??18,wait=options.wait??delay;
+  const requestedAt=options.requestedAt??expected.requestedAt,intervalMs=options.intervalMs??10_000,maxAttempts=options.maxAttempts??18,wait=options.wait??delay;
   if(!Number.isSafeInteger(intervalMs)||intervalMs<0||!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>60)
     throw new Error("Experiment results polling configuration is invalid.");
   let rateLimited=false;
