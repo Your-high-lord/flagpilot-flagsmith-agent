@@ -406,13 +406,14 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
  const provisionRunId=String(latestProvisioning.run.id),experimentId=String(latestProvisioning.artifact.result.experiment.id),startRunId=String(successfulStart.id);
  if(!/^[1-9][0-9]*$/.test(provisionRunId)||!/^[1-9][0-9]*$/.test(experimentId)||!/^[1-9][0-9]*$/.test(startRunId)){notice.textContent="The provisioning, experiment or start run ID is invalid.";return;}
  const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+" · start-"+startRunId;
- const existing=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
- const same=(existing.workflow_runs||[]).find(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.display_title===title&&run.status!=="completed");
- if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
- button.disabled=true;button.textContent="Submitting verification…";
+ button.disabled=true;button.textContent="Checking verification requests…";
  try{
+  const existing=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
+  const same=(existing.workflow_runs||[]).find(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.display_title===title&&run.status!=="completed");
+  if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
   await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId}})});
   notice.textContent="Exact event verification submitted. FlagPilot will validate the successful provisioning/start provenance, re-read the live metric, refresh the experiment results and require warehouse-backed exposures and conversions.";
+  button.textContent="Verification submitted";
   startMonitoring();await refresh();
  }catch(error){notice.textContent="Verification request failed: "+error.message;button.disabled=false;button.textContent="Verify exact event delivery";}
 });
