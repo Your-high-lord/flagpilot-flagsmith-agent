@@ -1,0 +1,62 @@
+{
+  "run": {
+    "id": 46154381541,
+    "workflow": "FlagPilot · Plan and provision experiment",
+    "headSha": "6b609997ff146e75070870104780c7533ced5010",
+    "publishedAt": "2026-11-28T14:53:26Z"
+  },
+  "artifact": {
+    "target": {
+      "projectId": 55341
+    },
+    "proposal": {
+      "experimentName": "FlagPilot: signup_button_wording_test (2f6d0eaad3)",
+      "featureName": "fp_signup_button_label_2f6d0eaad3",
+      "hypothesis": "Changing the button wording from 'Start free trial' to 'Try it free' will increase completed demo signup conversions.",
+      "timeframeDays": 7,
+      "targetAudience": "all",
+      "rolloutPercentage": 100,
+      "controlLabel": "Start free trial",
+      "treatment": {
+        "key": "try_it_free",
+        "value": "Try it free",
+        "allocation": 50
+      },
+      "metric": {
+        "name": "FP Completed Demo Signups 2f6d0eaad3",
+        "eventName": "demo_signup_completed"
+      }
+    },
+    "result": {
+      "feature": {
+        "id": 308220,
+        "name": "fp_signup_button_label_2f6d0eaad3",
+        "url": "https://app.flagsmith.com/project/55341/environment/iYiL4xcyPGndbFiQ3w5fGV/features/308220"
+      },
+      "treatment": {
+        "id": 38667,
+        "key": "try_it_free",
+        "value": "Try it free",
+        "allocation": 50
+      },
+      "metric": {
+        "id": 1763,
+        "name": "FP Completed Demo Signups 2f6d0eaad3",
+        "eventName": "demo_signup_completed"
+      },
+      "experiment": {
+        "id": 1716,
+        "name": "FlagPilot: signup_button_wording_test (2f6d0eaad3)",
+        "status": "created",
+        "url": "https://app.flagsmith.com/project/55341/environment/iYiL4xcyPGndbFiQ3w5fGV/experiments/1716"
+      },
+      "reused": {
+        "feature": false,
+        "variant": false,
+        "metric": false,
+        "experiment": false
+      }
+    },
+    "createdAt": "2026-11-28T14:53:06.653Z"
+  }
+}
