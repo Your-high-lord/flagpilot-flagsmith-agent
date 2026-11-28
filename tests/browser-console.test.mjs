@@ -1051,3 +1051,53 @@ test("timeline prefers a newer failed PR promotion over an older successful prov
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+test("dashboard triggers exact event verification only for the matching successful start run",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ const dispatches=[];
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","github_pat_test_only"));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),path=new URL(request.url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    const title="FlagPilot start · provision-45912345678 · experiment-596";
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[{id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:title,head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46160000001"}]})});return;
+   }
+   if(path.endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&request.method()==="POST"){
+    dispatches.push(request.postDataJSON());await route.fulfill({status:204,body:""});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;}
+   if(path.endsWith("/jobs")){await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[]})});return;}
+   await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[]})});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#verify-event-delivery")?.disabled===false);
+  await page.locator("#verify-event-delivery").click();
+  await page.getByText(/Exact event verification submitted/).waitFor();
+  assert.equal(dispatches.length,1);
+  assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001"});
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("SDK demo sends the exact event name attached to the latest provisioned metric",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   window.__flagpilotTrackedEvents=[];
+   window.flagsmith={
+    async init(){},async identify(){},
+    getExperimentFlag(name){return{enabled:true,value:"control",experiment:{id:596,name:"Checkout test",inExperiment:true}}},
+    trackEvent(name){window.__flagpilotTrackedEvents.push(name);},
+    async flushEvents(){}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  await page.waitForFunction(()=>document.querySelector("#event-name")?.value==="checkout_completed"&&document.querySelector("#conversion-button")?.disabled===false);
+  await page.locator("#conversion-button").click();
+  await page.waitForFunction(()=>document.querySelector("#result-event")?.textContent==="SDK flush completed");
+  assert.deepEqual(await page.evaluate(()=>window.__flagpilotTrackedEvents),["checkout_completed"]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
