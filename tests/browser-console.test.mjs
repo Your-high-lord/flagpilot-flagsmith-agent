@@ -730,14 +730,14 @@ test("warehouse diagnostic returns to the embedded live store, not the control-p
   assert.equal(await page.locator("footer a").getAttribute("href"),"store.html");
 
   await page.locator("footer a").click();
-  await page.waitForURL(/\\/store\\.html$/);
+  await page.waitForURL(url=>url.endsWith("/store.html"));
   await page.locator("#conversion-button").waitFor();
   assert.equal(await page.locator("#live-demo-frame").count(),0,"returning inside the SDK frame must not nest the control plane");
   assert.equal(await page.locator(".sidebar").count(),0,"the control-plane navigation must not be rendered inside the demo frame");
 
   await page.goto(new URL("warehouse-check.html",url).href);
   await page.locator(".brand").click();
-  await page.waitForURL(/\\/store\\.html$/);
+  await page.waitForURL(url=>url.endsWith("/store.html"));
   await page.locator("#conversion-button").waitFor();
   assert.equal(await page.locator("#live-demo-frame").count(),0);
   assert.equal(await page.locator(".sidebar").count(),0);
