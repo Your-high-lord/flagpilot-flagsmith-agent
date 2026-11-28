@@ -628,3 +628,90 @@ test("a fresh FlagPilot session never shows an older previously published PR lin
   assert.equal(await page.locator("#report-content a").count(),0);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+
+test("report readiness badge does not say ready when instrumentation is missing",async()=>{
+ const badReport=structuredClone(report);
+ badReport.review.metric.instrumentation="missing";
+ badReport.review.instrumentationPlan.status="missing";
+ badReport.instrumentationEvidence.status="not_found";
+ const {server,url}=await fixtureServer(badReport,provisioning);
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-review-requested-at",String(Date.parse("2026-11-26T12:00:00.000Z")));
+   sessionStorage.setItem("flagpilot-review-requested-url","https://github.com/example/app/pull/12");
+  });
+  await page.goto(url);
+  await page.getByText("Example checkout change").waitFor();
+  assert.equal(await page.locator("#report-verdict").innerText(),"Opportunity · instrumentation required");
+  assert.notEqual(await page.locator("#report-verdict").getAttribute("class"),"pill green");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("start approval is blocked when the published provisioning evidence is missing",async()=>{
+ const {server,url}=await fixtureServer(report,{});
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({full_name:"Your-high-lord/flagpilot-flagsmith-agent"})});return;
+   }
+   if(path.endsWith("/actions/runs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+    ]})});return;
+   }
+   if(path.endsWith("/pending_deployments")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify([{environment:{id:99,name:"flagsmith-start"},current_user_can_approve:true}])});return;
+   }
+   if(path.endsWith("/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[]})});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.locator(".duplicate-warning").waitFor();
+  assert.match(await page.locator(".duplicate-warning").innerText(),/provisioning evidence unavailable/i);
+  assert.equal(await page.locator("[data-approve-run='102']").count(),0);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("a second start approval is blocked when an earlier start for the current provisioning has succeeded",async()=>{
+ const currentProvisioning=structuredClone(provisioning);
+ currentProvisioning.artifact.createdAt="2026-11-28T15:20:00Z";
+ const {server,url}=await fixtureServer(report,currentProvisioning);
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({full_name:"Your-high-lord/flagpilot-flagsmith-agent"})});return;
+   }
+   if(path.endsWith("/actions/runs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:101,run_number:1,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-28T15:29:28Z"},
+     {id:102,run_number:2,path:".github/workflows/start-experiment.yml",head_branch:"main",status:"waiting",conclusion:null,created_at:"2026-11-28T15:35:01Z"}
+    ]})});return;
+   }
+   if(path.endsWith("/pending_deployments")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify([{environment:{id:99,name:"flagsmith-start"},current_user_can_approve:true}])});return;
+   }
+   if(path.endsWith("/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[]})});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.getByText("Duplicate start request blocked").waitFor();
+  assert.equal(await page.locator("[data-approve-run='102']").count(),0);
+  assert.match(await page.locator(".duplicate-warning").innerText(),/Do not approve this second request/i);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
