@@ -176,7 +176,7 @@
    const message=error instanceof Error?error.message:String(error);
    text("connection-error",message);
    if(message.includes("latest provisioning artifact has no valid case-sensitive metric event name")){
-    connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";text("result-exposure","Not verified");text("conversion-status","The latest provisioned metric does not match the fixed demo event. No conversion can be sent.");return;
+    connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";text("result-exposure","Not verified");text("conversion-status","The latest provisioning metric is invalid. No conversion can be sent.");return;
    }
   }
   const config=readConfig();
