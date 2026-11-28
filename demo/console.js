@@ -99,10 +99,14 @@ function setTimelineStage(id,state,title,detail,label){
  node.querySelector("span").textContent=label;
 }
 async function updateCreationTimeline(runs){
- const candidates=runs.filter(run=>run.path===".github/workflows/plan-and-create.yml"&&run.head_branch==="main").sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+ const candidates=runs.filter(run=>
+  (run.path===".github/workflows/plan-and-create.yml"||run.path===".github/workflows/promote-pr-review.yml")&&run.head_branch==="main"
+ ).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+ const provisionRunId=String(latestProvisioning?.run?.id||"");
  const provisionTime=Date.parse(latestProvisioning?.run?.publishedAt||latestProvisioning?.artifact?.createdAt||"");
  const newerActive=candidates.find(run=>run.status!=="completed"&&Number.isFinite(provisionTime)&&Date.parse(run.created_at)>provisionTime);
- const latestPlan=newerActive||candidates.find(run=>String(run.id)===String(latestProvisioning?.run?.id))||candidates[0];
+ const provisionRun=candidates.find(run=>String(run.id)===provisionRunId);
+ const latestPlan=newerActive||provisionRun||candidates[0];
  if(!latestPlan){
   if(latestProvisioning){
    ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Validation & preflight","Human approval to create","Create feature, variation, metric and draft","Verify resources"][i],"Verified provisioning result is available.","Complete"));
@@ -114,41 +118,45 @@ async function updateCreationTimeline(runs){
   try{
    const result=await gh("/repos/"+REPO+"/actions/runs/"+latestPlan.id+"/jobs?per_page=30");
    jobs=result.jobs||[];lastCreationJobs=jobs;lastCreationJobsRunId=latestPlan.id;lastCreationJobsFetchedAt=Date.now();
-  }catch(error){
-   if(!jobs)throw error;
-  }
+  }catch(error){if(!jobs)throw error;}
  }
  const byName=name=>jobs.find(job=>job.name===name);
- const ai=byName("AI plan (no Flagsmith writes)");
+ const isPromotion=latestPlan.path===".github/workflows/promote-pr-review.yml";
+ const proposalJob=byName(isPromotion?"Verify review and prepare experiment proposal":"AI plan (no Flagsmith writes)");
  const publish=byName("Publish validated experiment proposal in FlagPilot");
- const create=byName("Create feature, metric and draft experiment");
+ const create=byName(isPromotion?"Create Flagsmith draft after human approval":"Create feature, metric and draft experiment");
  const result=byName("Publish verified provisioning result to FlagPilot");
  const status=(job,successTitle,waitingTitle,failureTitle,waitingDetail)=>{
   if(!job)return{state:"",title:waitingTitle,detail:waitingDetail,label:"Pending"};
   if(job.conclusion==="success")return{state:"done",title:successTitle,detail:"Verified in workflow Run #"+latestPlan.run_number+".",label:"Passed"};
   if(job.conclusion&&job.conclusion!=="success")return{state:"failed",title:failureTitle,detail:"Workflow reported "+job.conclusion+" in Run #"+latestPlan.run_number+".",label:job.conclusion};
-  if(job.status==="waiting")return{state:"wait",title:waitingTitle,detail:"Waiting for the protected environment approval in Run #"+latestPlan.run_number+".",label:"Awaiting"};
+  if(job.status==="waiting")return{state:"wait",title:waitingTitle,detail:"Waiting for protected human approval in Run #"+latestPlan.run_number+".",label:"Awaiting"};
   return{state:"",title:waitingTitle,detail:waitingDetail,label:job.status||"Pending"};
  };
- const first= latestPlan.status==="completed"&&latestPlan.conclusion==="success";
- setTimelineStage("stage-plan-request", "done","Request received","Experiment request captured by Run #"+latestPlan.run_number+".","Received");
- const a=status(ai,"Gemini plan generated","Gemini planning in progress","Gemini planning failed","Waiting for the structured proposal.");
+ const first=latestPlan.status==="completed"&&latestPlan.conclusion==="success";
+ setTimelineStage("stage-plan-request","done","Request received",(isPromotion?"PR promotion":"Experiment request")+" captured by Run #"+latestPlan.run_number+".","Received");
+ const a=status(
+  proposalJob,
+  isPromotion?"PR review verified & proposal prepared":"Gemini plan generated",
+  isPromotion?"Verifying PR review and preparing proposal":"Gemini planning in progress",
+  isPromotion?"PR promotion preparation failed":"Gemini planning failed",
+  isPromotion?"Waiting for complete source review, freshness checks and validated proposal.":"Waiting for the structured proposal."
+ );
  setTimelineStage("stage-plan-generated",a.state,a.title,a.detail,a.label);
  const publishState=status(publish,"Proposal validated & published","Proposal validation and publication","Proposal publication failed","Waiting for schema validation and publication to the console.");
  const preflight=(create?.steps||[]).find(step=>/read-only Flagsmith preflight/i.test(step.name||""));
  const preflightPassed=preflight?.conclusion==="success";
- const stage3Passed=publishState.label==="Passed"&&preflightPassed;
  const stage3State=publishState.state;
- const stage3Detail=publishState.label==="Passed"?"Gemini proposal passed schema validation and was published to FlagPilot in Run #"+latestPlan.run_number+".":publishState.detail;
+ const stage3Detail=publishState.label==="Passed"?"Validated experiment proposal was published to FlagPilot in Run #"+latestPlan.run_number+".":publishState.detail;
  setTimelineStage("stage-plan-published",stage3State,"Proposal validation & publication",stage3Detail,publishState.label);
  const c=status(create,"Flagsmith creation approved","Human approval to create","Flagsmith creation failed","Waiting for the protected flagsmith-create approval.");
  setTimelineStage("stage-create-approval",c.state,c.title,c.detail,c.label);
  const createStep=(create?.steps||[]).find(step=>step.name==="Provision real Flagsmith resources");
- const created= createStep?.conclusion==="success";
+ const created=createStep?.conclusion==="success";
  setTimelineStage("stage-resources-created",created?"done":createStep?.conclusion&&createStep.conclusion!=="success"?"failed":create?.status==="waiting"?"wait":"",created?"Flagsmith resources created":"Read-only preflight & resource creation",created?"Read-only preflight passed; feature, treatment, metric and draft were created and read back.":"After approval, FlagPilot checks the target before creating resources.",created?"Created":createStep?.conclusion||"Pending");
  const verified=result?.conclusion==="success"||Boolean(latestProvisioning&&String(latestProvisioning.run?.id)===String(latestPlan.id));
  setTimelineStage("stage-resources-verified",verified?"done":result?.conclusion&&result.conclusion!=="success"?"failed":"",verified?"Verify resources":"Verify resources",verified?"Management API read-back and provisioning artifact publication succeeded.":"Waiting for resource read-back and publication.",verified?"Passed":result?.conclusion||"Pending");
- if(!first&&latestProvisioning&&latestProvisioning.run?.id===latestPlan.id){
+ if(!first&&latestProvisioning&&String(latestProvisioning.run?.id)===String(latestPlan.id)){
   ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Proposal validated & published","Human approval to create","Flagsmith resources created","Verify resources"][i],"Confirmed by successful provisioning Run #"+latestPlan.run_number+".","Complete"));
  }
 }
