@@ -972,7 +972,7 @@ test("execution timeline maps PR promotion preparation and protected creation jo
   assert.equal(await page.locator("#stage-create-approval span").innerText(),"Passed");
   assert.equal(await page.locator("#stage-resources-created span").innerText(),"Created");
   assert.equal(await page.locator("#stage-resources-verified span").innerText(),"Passed");
-  assert.match(await page.locator("#live-status").innerText(),/Create draft from PR review/);
+  assert.match(await page.locator("#live-status").innerText(),/PR promotion · Create draft/);
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
