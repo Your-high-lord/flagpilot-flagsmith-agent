@@ -17,7 +17,7 @@ test("rejects results from before this verification request",()=>assert.throws((
 test("rejects a missing results object",()=>assert.throws(()=>verifyExperimentResults({results:null},expected),/not produced experiment results/));
 test("rejects a different metric ID",()=>{const value=response();value.results.payload.metrics[0]!.metric_id=99;assert.throws(()=>verifyExperimentResults(value,expected),/approved metric #1763/);});
 test("rejects warehouse computation errors",()=>assert.throws(()=>verifyExperimentResults(response({last_error_at:"2026-11-29T10:00:30.000Z"}),expected),/computation error/));
-test("rejects results with no enrolled exposures",()=>{const value=response();value.results.payload.metrics[0]!.variants={};assert.throws(()=>verifyExperimentResults(value,expected),/No enrolled identities/);});
+test("rejects results with no enrolled exposures",()=>{const value=response();value.results.payload.metrics[0]!.variants.control={n:0,sum:0,sum_squares:0};value.results.payload.metrics[0]!.variants.try_it_free={n:0,sum:0,sum_squares:0};assert.throws(()=>verifyExperimentResults(value,expected),/No enrolled identities/);});
 test("rejects results when the exact event has no post-exposure conversions",()=>{const value=response();value.results.payload.metrics[0]!.variants.try_it_free={n:1,sum:0,sum_squares:0};assert.throws(()=>verifyExperimentResults(value,expected),/exact approved metric event/);});
 test("rejects impossible occurrence counts",()=>{const value=response();value.results.payload.metrics[0]!.variants.try_it_free={n:1,sum:2,sum_squares:4};assert.throws(()=>verifyExperimentResults(value,expected),/invalid occurrence counts/);});
 test("polls the asynchronous result endpoint after requesting a refresh",async()=>{
