@@ -1020,7 +1020,7 @@ test("dashboard matches PR-promotion runs by reviewed run ID and shows the faili
 });
 
 test("timeline prefers a newer failed PR promotion over an older successful provisioning run",async()=>{
- const oldProvisioning={...provisioning,run:{id:45912345678,publishedAt:"2026-11-29T00:25:00.000Z"}};
+ const oldProvisioning={...provisioning,run:{id:45912345678,publishedAt:"2026-11-29T00:55:00.000Z"}};
  const {server,url}=await fixtureServer(report,oldProvisioning);const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();const errors=[];
