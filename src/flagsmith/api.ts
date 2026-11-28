@@ -24,7 +24,7 @@ export class FlagsmithApi{
   if(url.protocol!=="https:"||url.origin!==this.baseOrigin||url.username||url.password||!url.pathname.startsWith(allowedPrefix))
    throw new Error("Flagsmith API refused a request outside the configured HTTPS API origin and /api/v1/ path. Management credentials were not sent.");
   const headers:Record<string,string>={Authorization:"Api-Key "+this.options.apiKey,Accept:"application/json"};if(body!==undefined)headers["Content-Type"]="application/json";
-  let response:Response;try{response=await fetch(url.href,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});}catch(e){throw new Error("Flagsmith "+method+" "+path+" failed before receiving a response: "+(e instanceof Error?e.message:String(e)));}
+  let response:Response;try{response=await fetch(url.href,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000),redirect:"error"});}catch(e){throw new Error("Flagsmith "+method+" "+path+" failed before receiving a response: "+(e instanceof Error?e.message:String(e)));}
   const text=await response.text();let data:unknown=null;if(text){try{data=JSON.parse(text);}catch{data=text;}}
   if(!response.ok)throw new FlagsmithApiError("Flagsmith "+method+" "+path+" returned "+response.status+": "+(typeof data==="string"?data:JSON.stringify(data).slice(0,900)),response.status,path);
   return data as T;
