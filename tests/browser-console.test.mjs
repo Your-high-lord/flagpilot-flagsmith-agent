@@ -970,7 +970,7 @@ test("execution timeline maps PR promotion preparation and protected creation jo
   assert.equal(await page.locator("#stage-create-approval span").innerText(),"Passed");
   assert.equal(await page.locator("#stage-resources-created span").innerText(),"Created");
   assert.equal(await page.locator("#stage-resources-verified span").innerText(),"Passed");
-  assert.match(await page.locator("#live-status").innerText(),/PR promotion/);
+  assert.match(await page.locator("#live-status").innerText(),/Create draft from PR review/);
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
@@ -1013,6 +1013,39 @@ test("dashboard matches PR-promotion runs by reviewed run ID and shows the faili
   const notice=await page.locator("#promote-notice").innerText();
   assert.match(notice,/Convert eligible review to validated proposal/);
   assert.match(notice,/actions\/runs\/46183000001/);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("timeline prefers a newer failed PR promotion over an older successful provisioning run",async()=>{
+ const oldProvisioning={...provisioning,run:{id:45912345678,publishedAt:"2026-11-29T00:25:00.000Z"}};
+ const {server,url}=await fixtureServer(report,oldProvisioning);const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.addInitScript(()=>sessionStorage.setItem("flagpilot-gh-token","fake-token"));
+  await page.route("https://api.github.com/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:46180000005,run_number:28,path:".github/workflows/promote-pr-review.yml",display_title:"FlagPilot PR promotion · review-run #12345",head_branch:"main",status:"completed",conclusion:"failure",created_at:"2026-11-29T00:50:00.000Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46180000005"},
+     {id:45912345678,run_number:19,path:".github/workflows/plan-and-create.yml",display_title:"FlagPilot experiment request · older-success",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T00:20:00.000Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/45912345678"}
+    ]})});return;
+   }
+   if(path.endsWith("/actions/runs/46180000005/jobs")){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({jobs:[{
+     name:"Verify review and prepare experiment proposal",status:"completed",conclusion:"failure",steps:[]
+    }]})});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){
+    await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;
+   }
+   await route.fulfill({status:404,body:"not found"});
+  });
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector("#stage-plan-generated span")?.textContent==="failure");
+  assert.equal(await page.locator("#stage-plan-generated span").innerText(),"failure");
+  assert.match(await page.locator("#stage-plan-generated").innerText(),/PR review verified & proposal prepared/);
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
