@@ -13,8 +13,8 @@ permissions:
   pages: write
   id-token: write
 concurrency:
-  group: flagpilot-pr-review-${{ github.ref }}
-  cancel-in-progress: true
+  group: pages
+  cancel-in-progress: false
 jobs:
   review:
     name: AI code review and experiment design
