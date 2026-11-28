@@ -1080,8 +1080,9 @@ test("dashboard triggers exact event verification only for the matching successf
   assert.equal(await page.locator("#verify-expected-variant").inputValue(),"treatment","treatment verification should be the default next check");
   assert.equal(await page.locator("#verify-event-delivery").isEnabled(),true,"a previous treatment verification must not prevent a later refreshed check");
   assert.equal(await page.locator("#verify-event-delivery").innerText(),"Verify treatment again");
+  const dispatchResponse=page.waitForResponse(response=>response.url().endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&response.request().method()==="POST");
   await page.locator("#verify-event-delivery").click();
-  await page.getByText(/submitted the treatment check and is waiting for its result/).waitFor();
+  await dispatchResponse;
   assert.equal(dispatches.length,1);
   assert.deepEqual(dispatches[0]?.inputs,{provision_run_id:"45912345678",experiment_id:"596",start_run_id:"46160000001",expected_variant:"treatment"});
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
