@@ -19,7 +19,8 @@
     "prepare:pr-proposal": "npm run build && node dist/src/commands/prepare-pr-proposal.js",
     "test:browser": "node --test tests/browser-console.test.mjs",
     "verify:pr-source": "npm run build && node dist/src/commands/verify-pr-source.js",
-    "verify:start-target": "npm run build && node dist/src/commands/verify-start-target.js"
+    "verify:start-target": "npm run build && node dist/src/commands/verify-start-target.js",
+    "verify:event-delivery": "npm run build && node dist/src/commands/verify-event-delivery.js"
   },
   "devDependencies": {
     "@types/node": "22.19.1",
