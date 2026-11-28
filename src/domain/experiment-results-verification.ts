@@ -7,6 +7,7 @@ export interface ExpectedExperimentResults {
   controlVariantKey:string;
   treatmentVariantKey:string;
   requestedAt:string;
+  requiredVariantKey?:string;
 }
 export interface VariantDeliveryEvidence {exposures:number;conversions:number}
 export interface ExperimentResultsEvidence {
@@ -51,6 +52,15 @@ export function verifyExperimentResults(value:unknown,expected:ExpectedExperimen
   const totalConversions=Object.values(variants).reduce((sum,item)=>sum+item.conversions,0);
   if(totalExposures<1)throw new Error("No enrolled identities are present in the refreshed results for the approved experiment.");
   if(totalConversions<1)throw new Error("The exact approved metric event '"+expected.eventName+"' has not been recorded as a post-exposure conversion in the refreshed warehouse results.");
+  if(expected.requiredVariantKey!==undefined){
+    if(expected.requiredVariantKey!==expected.controlVariantKey&&expected.requiredVariantKey!==expected.treatmentVariantKey)
+      throw new Error("The requested verification variant is not part of the approved experiment.");
+    const selected=variants[expected.requiredVariantKey];
+    if(!selected||selected.exposures<1)
+      throw new Error("No enrolled identities are present in the selected variant '"+expected.requiredVariantKey+"'.");
+    if(selected.conversions<1)
+      throw new Error("The exact approved metric event '"+expected.eventName+"' has no post-exposure conversion in the selected variant '"+expected.requiredVariantKey+"'.");
+  }
   return {experimentId:expected.experimentId,metricId:expected.metricId,eventName:expected.eventName,asOf:String(result.as_of),totalExposures,totalConversions,variants};
 }
 export interface ExperimentResultsReader {
