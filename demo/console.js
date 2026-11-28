@@ -365,7 +365,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
  try{
   const data=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
   const since=Date.parse(latestProvisioning.artifact.createdAt||latestProvisioning.run.publishedAt||"");
-  const expectedTitle="FlagPilot start · provisioning #"+provisionRunId+" · experiment #"+experimentId;
+  const expectedTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
   const existing=(data.workflow_runs||[]).filter(run=>run.path===".github/workflows/start-experiment.yml"&&run.head_branch==="main"&&(String(run.display_title||"")===expectedTitle||(!String(run.display_title||"").startsWith("FlagPilot start · provision-")&&Number.isFinite(since)&&Date.parse(run.created_at)>=since)));
   const completed=existing.find(run=>run.status==="completed"&&run.conclusion==="success");
   const active=existing.find(run=>run.status!=="completed");
