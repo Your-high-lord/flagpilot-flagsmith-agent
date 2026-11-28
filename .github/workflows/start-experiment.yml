@@ -1,4 +1,5 @@
 name: FlagPilot · Start verified experiment (second approval)
+run-name: "FlagPilot start · provision-${{ inputs.provision_run_id }} · experiment-${{ inputs.experiment_id }}"
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +20,7 @@ permissions:
   actions: read
   contents: read
 concurrency:
-  group: flagpilot-start-${{ github.ref }}
+  group: flagpilot-flagsmith-writes-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   branch-guard:

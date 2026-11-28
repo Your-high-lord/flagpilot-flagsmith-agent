@@ -2,6 +2,7 @@
 
 - `FLAGSMITH_API_KEY` is a privileged organisation Management API token. Store only in GitHub Actions Secrets/protected Environments.
 - `GEMINI_API_KEY` is stored as a GitHub Actions Secret. Do not include secrets in prompts, generated plan JSON or logs.
+- `PUBLIC_GITHUB_TOKEN` is a fine-grained, read-only token for external public PR metadata/files. Store it only in the `github-pages` and `flagsmith-create` GitHub Environments; the latter is needed for the post-approval PR freshness check. Restrict it to the target public repository with Metadata: read-only and Pull requests: read. Never place it in browser storage or send it to Flagsmith.
 - `FLAGSMITH_ENVIRONMENT_KEY` is a public client-side key. It can be used in the demo browser; it is not an organisation API token.
 - Never use workflow inputs for secrets.
 - Do not run secret-bearing workflows from untrusted pull requests or forks.
@@ -15,6 +16,7 @@
 ## PR review promotion safeguards
 
 - PR review artifacts record the source PR head and base commit SHAs. Promotion rejects truncated diffs, incomplete changed-file counts, missing patches, missing source SHAs and incomplete source scans.
+- Promotion also requires the source pull request to be open, explicitly non-draft and aimed at the repository's current default branch. Those properties and the current head/base SHAs are checked again after human approval and immediately before provisioning.
 - The source scanner checks the exact proposed metric event against a supported tracking call in source files fetched at the reviewed head SHA. A match is code evidence only; it does not establish event delivery or warehouse ingestion.
 - The operator must explicitly confirm that the exact event was delivered to Flagsmith and the connected warehouse. This is a human attestation, not an automated claim.
 - The promotion workflow re-fetches the source PR before preparing the proposal and again after the protected `flagsmith-create` approval, immediately before provisioning. Closed or changed PRs are rejected.

@@ -8,6 +8,27 @@ test("preflight blocks unavailable experimentation endpoint",async()=>{const r=a
 
 import {FlagsmithApi} from "../src/flagsmith/api.js";
 
+test("Flagsmith API refuses an absolute URL outside its configured origin before sending credentials",async()=>{
+ const original=globalThis.fetch;let called=false;
+ globalThis.fetch=async()=>{called=true;return new Response("unexpected",{status:200});};
+ try{
+  const api=new FlagsmithApi({apiKey:"sensitive-test-key",environmentKey:"env"});
+  await assert.rejects(()=>api.get("https://attacker.example/collect"),/outside the configured HTTPS API origin/);
+  assert.equal(called,false);
+ }finally{globalThis.fetch=original;}
+});
+test("Flagsmith API refuses URL userinfo even when the origin matches",async()=>{
+ const original=globalThis.fetch;let called=false;
+ globalThis.fetch=async()=>{called=true;return new Response("unexpected",{status:200});};
+ try{
+  const api=new FlagsmithApi({apiKey:"test",environmentKey:"env"});
+  await assert.rejects(()=>api.get("https://attacker@api.flagsmith.com/api/v1/projects/1/"),/outside the configured HTTPS API origin/);
+  assert.equal(called,false);
+ }finally{globalThis.fetch=original;}
+});
+test("Flagsmith API rejects non-HTTPS configured origins",()=>{
+ assert.throws(()=>new FlagsmithApi({apiKey:"test",environmentKey:"env",apiUrl:"http://api.flagsmith.com"}),/HTTPS/);
+});
 test("Flagsmith resource lookup follows every same-origin pagination page",async()=>{
  const original=globalThis.fetch;const urls:string[]=[];
  globalThis.fetch=async(input,init)=>{const url=String(input);urls.push(url);return new Response(JSON.stringify(urls.length===1?{results:[{id:1}],next:"https://api.flagsmith.com/api/v1/environments/env/experiments/?page=2"}:{results:[{id:2}],next:null}),{status:200,headers:{"content-type":"application/json"}});};

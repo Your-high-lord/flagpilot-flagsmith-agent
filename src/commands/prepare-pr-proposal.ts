@@ -1,5 +1,7 @@
 import {mkdir,readFile,writeFile,appendFile} from "node:fs/promises";
 import {prepareProposalFromReview} from "../domain/pr-review-promotion.js";
+import {createGitHubApiClient,selectGitHubApiToken} from "../domain/github-api.js";
+import {assertSourcePullRequestCurrent} from "../domain/pr-source-current.js";
 
 function required(name:string):string{const value=process.env[name]?.trim();if(!value)throw new Error(`${name} is required.`);return value;}
 function numeric(name:string):number{const raw=required(name);if(!/^\d+$/.test(raw))throw new Error(`${name} must be a whole number.`);const value=Number(raw);if(!Number.isSafeInteger(value))throw new Error(`${name} is outside the safe integer range.`);return value;}
@@ -18,16 +20,30 @@ if(!pr||typeof pr.url!=="string"||typeof pr.headSha!=="string"||typeof pr.baseSh
 const target=new URL(pr.url);
 const match=target.pathname.match(/^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)\/?$/);
 if(target.hostname!=="github.com"||!match)throw new Error("The source PR URL is not a valid public GitHub pull request.");
-const apiBase=`https://api.github.com/repos/${match[1]}/${match[2]}/pulls/${match[3]}`;
-const response=await fetch(apiBase,{headers:{Accept:"application/vnd.github+json","User-Agent":"FlagPilot-PR-Experiment-Agent","X-GitHub-Api-Version":"2022-11-28",Authorization:`Bearer ${required("GITHUB_TOKEN")}`},signal:AbortSignal.timeout(20000)});
-if(!response.ok)throw new Error(`Could not recheck the source pull request (HTTP ${response.status}).`);
-const current=await response.json() as {state?:string;head?:{sha?:string};base?:{sha?:string}};
-if(current.state!=="open"||current.head?.sha!==pr.headSha||current.base?.sha!==pr.baseSha)throw new Error("FlagPilot refused promotion: the pull request is closed or its head/base commits changed since review. Run a fresh review.");
+const targetRepository=`${match[1]}/${match[2]}`;
+const token=selectGitHubApiToken({
+  workflowRepository:required("GITHUB_REPOSITORY"),
+  targetRepository,
+  workflowToken:process.env.GITHUB_TOKEN,
+  publicToken:process.env.PUBLIC_GITHUB_TOKEN
+});
+const githubGet=createGitHubApiClient(token);
+const repository=await githubGet<{default_branch?:string}>(`https://api.github.com/repos/${targetRepository}`);
+if(!repository.default_branch)throw new Error("Could not recheck the source repository default branch.");
+const current=await githubGet<{state?:string;draft?:boolean;head?:{sha?:string};base?:{sha?:string;ref?:string}}>(`https://api.github.com/repos/${targetRepository}/pulls/${match[3]}`);
+assertSourcePullRequestCurrent({
+  headSha:pr.headSha,
+  baseSha:pr.baseSha,
+  baseRef:typeof pr.baseRef==="string"?pr.baseRef:"",
+  defaultBranch:typeof pr.defaultBranch==="string"?pr.defaultBranch:""
+},{...current,defaultBranch:repository.default_branch});
 const evidence=record.instrumentationEvidence as import("../domain/instrumentation-evidence.js").InstrumentationSourceEvidence|undefined;
 if(!evidence)throw new Error("The PR review report has no deterministic instrumentation source evidence.");
 const prepared=prepareProposalFromReview(report,{reviewRunId,repositoryFullName:repository,rolloutPercentage,timeframeDays,currentHeadSha:current.head.sha!,currentBaseSha:current.base.sha!,sourceEvidence:evidence});
 await mkdir("artifacts",{recursive:true});
-await writeFile("artifacts/plan.json",JSON.stringify({proposal:prepared.proposal,source:prepared.source,preparedAt:new Date().toISOString()},null,2));
+const requestId=typeof record.requestId==="string"?record.requestId:"manual";
+if(!/^[A-Za-z0-9._-]{1,80}$/.test(requestId))throw new Error("Source review request ID is invalid.");
+await writeFile("artifacts/plan.json",JSON.stringify({requestId,proposal:prepared.proposal,source:prepared.source,preparedAt:new Date().toISOString()},null,2));
 const lines=[
 "## FlagPilot · PR review approved for Flagsmith provisioning",
 `- **Source PR:** [${prepared.source.pullRequestTitle}](${prepared.source.pullRequestUrl})`,

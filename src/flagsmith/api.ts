@@ -2,11 +2,29 @@ export interface FlagsmithApiOptions{apiKey:string;apiUrl?:string;environmentKey
 export class FlagsmithApiError extends Error{constructor(message:string,readonly status:number,readonly path:string){super(message);this.name="FlagsmithApiError";}}
 export class FlagsmithApi{
  private readonly baseUrl:string;
- constructor(private readonly options:FlagsmithApiOptions){if(!options.apiKey.trim())throw new Error("FLAGSMITH_API_KEY is required.");if(!options.environmentKey.trim())throw new Error("FLAGSMITH_ENVIRONMENT_KEY is required.");this.baseUrl=(options.apiUrl||"https://api.flagsmith.com").replace(/\/+$/,"");}
+ private readonly baseOrigin:string;
+ private readonly apiPathPrefix:string;
+ constructor(private readonly options:FlagsmithApiOptions){
+  if(!options.apiKey.trim())throw new Error("FLAGSMITH_API_KEY is required.");
+  if(!options.environmentKey.trim())throw new Error("FLAGSMITH_ENVIRONMENT_KEY is required.");
+  let configured:URL;
+  try{configured=new URL(options.apiUrl||"https://api.flagsmith.com");}catch{throw new Error("FLAGSMITH_API_URL must be a valid HTTPS URL.");}
+  if(configured.protocol!=="https:"||configured.username||configured.password||configured.search||configured.hash)
+   throw new Error("FLAGSMITH_API_URL must use HTTPS and must not contain credentials, query parameters or fragments.");
+  this.baseOrigin=configured.origin;
+  this.apiPathPrefix=configured.pathname.replace(/\/+$/,"");
+  this.baseUrl=this.baseOrigin+this.apiPathPrefix;
+ }
  private async request<T>(path:string,method:"GET"|"POST",body?:unknown):Promise<T>{
-  const url=(path.startsWith("https://")||path.startsWith("http://"))?path:this.baseUrl+"/api/v1/"+path.replace(/^\/+/,"");
+  let url:URL;
+  try{
+   url=/^https?:\/\//i.test(path)?new URL(path):new URL(this.apiPathPrefix+"/api/v1/"+path.replace(/^\/+/, ""),this.baseOrigin);
+  }catch{throw new Error("Flagsmith API request path is invalid.");}
+  const allowedPrefix=(this.apiPathPrefix||"")+"/api/v1/";
+  if(url.protocol!=="https:"||url.origin!==this.baseOrigin||url.username||url.password||!url.pathname.startsWith(allowedPrefix))
+   throw new Error("Flagsmith API refused a request outside the configured HTTPS API origin and /api/v1/ path. Management credentials were not sent.");
   const headers:Record<string,string>={Authorization:"Api-Key "+this.options.apiKey,Accept:"application/json"};if(body!==undefined)headers["Content-Type"]="application/json";
-  let response:Response;try{response=await fetch(url,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});}catch(e){throw new Error("Flagsmith "+method+" "+path+" failed before receiving a response: "+(e instanceof Error?e.message:String(e)));}
+  let response:Response;try{response=await fetch(url.href,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});}catch(e){throw new Error("Flagsmith "+method+" "+path+" failed before receiving a response: "+(e instanceof Error?e.message:String(e)));}
   const text=await response.text();let data:unknown=null;if(text){try{data=JSON.parse(text);}catch{data=text;}}
   if(!response.ok)throw new FlagsmithApiError("Flagsmith "+method+" "+path+" returned "+response.status+": "+(typeof data==="string"?data:JSON.stringify(data).slice(0,900)),response.status,path);
   return data as T;
@@ -19,8 +37,8 @@ export class FlagsmithApi{
   const seen=new Set<string>();
   for(let page=0;page<100;page++){
    const url=new URL(next);
-   const base=new URL(this.baseUrl);
-   if(url.protocol!==base.protocol||url.origin!==base.origin||!url.pathname.startsWith("/api/v1/"))throw new Error("Flagsmith pagination returned an unsafe next-page URL; refusing to forward credentials.");
+   const allowedPrefix=(this.apiPathPrefix||"")+"/api/v1/";
+   if(url.protocol!=="https:"||url.origin!==this.baseOrigin||!url.pathname.startsWith(allowedPrefix))throw new Error("Flagsmith pagination returned an unsafe next-page URL; refusing to forward credentials.");
    if(seen.has(url.href))throw new Error("Flagsmith pagination repeated a page URL; refusing an incomplete list.");
    seen.add(url.href);
    const data=await this.request<unknown>(url.href,"GET");

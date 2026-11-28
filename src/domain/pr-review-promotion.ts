@@ -26,6 +26,8 @@ export interface PreparedPrProposal{
     instrumentationStatus:"flagsmith_sdk_call_found";
     sourceHeadSha:string;
     sourceBaseSha:string;
+    sourceBaseRef:string;
+    sourceDefaultBranch:string;
     sourceEvidence:InstrumentationSourceEvidence;
     implementationStatus:PrReview["implementationPlan"]["status"];
     manualStepsSaved:number;
@@ -43,6 +45,10 @@ export function prepareProposalFromReview(value:unknown,options:PrReviewPromotio
   if(!Array.isArray(value.pullRequest.changedFiles)||!value.pullRequest.changedFiles.every(x=>typeof x==="string"))throw new Error("The PR review artifact has an invalid changed-file list.");
   const changedFiles=value.pullRequest.changedFiles as string[];
   if(!changedFiles.length)throw new Error("The PR review has no changed files.");
+  if(value.pullRequest.draft!==false)throw new Error("FlagPilot refused promotion: the source pull request must be confirmed as non-draft.");
+  const baseRef=value.pullRequest.baseRef,defaultBranch=value.pullRequest.defaultBranch;
+  if(typeof baseRef!=="string"||!baseRef||typeof defaultBranch!=="string"||!defaultBranch||baseRef!==defaultBranch)
+    throw new Error("FlagPilot refused promotion: the source pull request must target the repository's default branch.");
   if(typeof value.pullRequest.title!=="string"||!value.pullRequest.title.trim())throw new Error("The PR review artifact is missing the pull request title.");
   if(typeof value.workflowRunUrl!=="string")throw new Error("The PR review artifact is missing its originating GitHub Actions run URL.");
   let sourceRunUrl:URL;
@@ -94,6 +100,8 @@ export function prepareProposalFromReview(value:unknown,options:PrReviewPromotio
       instrumentationStatus:"flagsmith_sdk_call_found",
       sourceHeadSha:headSha,
       sourceBaseSha:baseSha,
+      sourceBaseRef:baseRef,
+      sourceDefaultBranch:defaultBranch,
       sourceEvidence:evidence,
       implementationStatus:review.implementationPlan.status,
       manualStepsSaved:review.manualStepsSaved

@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {assertSourcePullRequestCurrent} from "../src/domain/pr-source-current.js";
-const expected={headSha:"a".repeat(40),baseSha:"b".repeat(40)};
-test("accepts an open PR with the exact reviewed head and base commits",()=>assert.doesNotThrow(()=>assertSourcePullRequestCurrent(expected,{state:"open",head:{sha:expected.headSha},base:{sha:expected.baseSha}})));
-test("rejects a PR closed while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{state:"closed",head:{sha:expected.headSha},base:{sha:expected.baseSha}}),/no longer open/));
-test("rejects a head commit changed while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{state:"open",head:{sha:"c".repeat(40)},base:{sha:expected.baseSha}}),/changed after approval/));
-test("rejects a base commit changed while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{state:"open",head:{sha:expected.headSha},base:{sha:"c".repeat(40)}}),/changed after approval/));
+const expected={headSha:"a".repeat(40),baseSha:"b".repeat(40),baseRef:"main",defaultBranch:"main"};
+const current={state:"open",draft:false,head:{sha:expected.headSha},base:{sha:expected.baseSha,ref:"main"},defaultBranch:"main"};
+test("accepts an open, non-draft PR targeting the verified default branch",()=>assert.doesNotThrow(()=>assertSourcePullRequestCurrent(expected,current)));
+test("rejects a PR closed while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,state:"closed"}),/no longer open/));
+test("rejects a draft PR while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,draft:true}),/draft/));
+test("rejects unknown draft status rather than assuming it is safe",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,draft:undefined}),/draft/));
+test("rejects a PR retargeted to a feature branch",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,base:{...current.base,ref:"feature"}}),/default branch/));
+test("rejects a changed repository default branch",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,defaultBranch:"trunk"}),/default branch/));
+test("rejects a head commit changed while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,head:{sha:"c".repeat(40)}}),/changed after review/));
+test("rejects a base commit changed while waiting for approval",()=>assert.throws(()=>assertSourcePullRequestCurrent(expected,{...current,base:{...current.base,sha:"c".repeat(40)}}),/changed after review/));
