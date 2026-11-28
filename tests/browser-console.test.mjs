@@ -1064,7 +1064,8 @@ test("dashboard triggers exact event verification only for the matching successf
     const title="FlagPilot start · provision-45912345678 · experiment-596";
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
      {id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:title,head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z",html_url:"https://github.com/Your-high-lord/flagpilot-flagsmith-agent/actions/runs/46160000001"},
-     {id:46160000002,run_number:1,path:".github/workflows/verify-experiment-results.yml",display_title:"FlagPilot verify events · provision-45912345678 · experiment-596 · start-46160000001",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:05:00Z"}
+     {id:46160000002,run_number:1,path:".github/workflows/verify-experiment-results.yml",display_title:"FlagPilot verify events · provision-45912345678 · experiment-596 · start-46160000001",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:05:00Z"},
+     {id:46160000003,run_number:2,path:".github/workflows/verify-experiment-results.yml",display_title:"FlagPilot verify events · provision-45912345678 · experiment-596 · start-46160000001 · variant-treatment",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:06:00Z"}
     ]})});return;
    }
    if(path.endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&request.method()==="POST"){
@@ -1077,6 +1078,8 @@ test("dashboard triggers exact event verification only for the matching successf
   await page.goto(url);
   await page.waitForFunction(()=>document.querySelector("#verify-event-delivery")?.disabled===false);
   assert.equal(await page.locator("#verify-expected-variant").inputValue(),"treatment","treatment verification should be the default next check");
+  assert.equal(await page.locator("#verify-event-delivery").isEnabled(),true,"a previous treatment verification must not prevent a later refreshed check");
+  assert.equal(await page.locator("#verify-event-delivery").innerText(),"Verify treatment again");
   await page.locator("#verify-event-delivery").click();
   await page.getByText(/submitted the treatment check and is waiting for its result/).waitFor();
   assert.equal(dispatches.length,1);
