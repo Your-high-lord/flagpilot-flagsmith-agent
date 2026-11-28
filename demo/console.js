@@ -209,12 +209,12 @@ function updateEvidence(runs,startRuns){
   if(!latestProvisioning||!started){button.disabled=true;notice.textContent="Available after this provisioning result has a successful, matching experiment start.";return;}
   const inProgress=verification&&verification.status!=="completed";
   const alreadyVerified=verification?.status==="completed"&&verification.conclusion==="success";
-  button.disabled=Boolean(waitingForVerificationRun)||Boolean(inProgress)||Boolean(alreadyVerified)||!token;
-  button.textContent=waitingForVerificationRun?"Waiting for verification run…":inProgress?"Variant verification running…":alreadyVerified?(selectedVariant==="any"?"Conversion verified":selectedVariantLabel+" conversion verified"):(selectedVariant==="any"?"Verify exact event delivery":"Verify "+selectedVariantLabel.toLowerCase()+" conversion");
+  button.disabled=Boolean(waitingForVerificationRun)||Boolean(inProgress)||!token;
+  button.textContent=waitingForVerificationRun?"Waiting for verification run…":inProgress?"Variant verification running…":alreadyVerified?"Verify "+selectedVariantLabel.toLowerCase()+" again":(selectedVariant==="any"?"Verify exact event delivery":"Verify "+selectedVariantLabel.toLowerCase()+" conversion");
   notice.textContent=waitingForVerificationRun
    ?"FlagPilot has submitted the "+selectedVariantLabel.toLowerCase()+" check and is waiting for its result."
    :verification?.status==="completed"&&verification.conclusion==="success"
-    ?"Verified: fresh Flagsmith warehouse results contain a post-exposure conversion for "+selectedVariantLabel.toLowerCase()+". The run summary includes exposure and conversion counts for both variants."
+    ?"Previous check verified: fresh Flagsmith warehouse results contain a post-exposure conversion for "+selectedVariantLabel.toLowerCase()+". You can run this check again after testing more enrolled visitors; the summary reports the latest cumulative counts."
     :verification?.status==="completed"
      ?"The "+selectedVariantLabel.toLowerCase()+" check did not pass ("+verification.conclusion+"). Review the result, allow ingestion/cooldown, and only retry with a new enrolled visitor if needed."
      :inProgress?"FlagPilot is checking the exact metric and "+selectedVariantLabel.toLowerCase()+" conversion in Run #"+verification.run_number+"."
