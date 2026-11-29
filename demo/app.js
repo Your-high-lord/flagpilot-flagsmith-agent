@@ -1,10 +1,11 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,resumeRefreshBusy=false,lastResumeRefreshAt=0,experimentRefreshTimer=null,connectionInFlight=false;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,connectionInFlight=false;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
+ const connectForm=$("connect-form"),connectButton=$("connect-button");
  function connectionMessage(message,state="info"){
   const node=$("connection-feedback");
   if(!node)return;
@@ -62,12 +63,15 @@
  }
  function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:$("event-name").value.trim()};}
  async function connect(config){
-  if(connectionInFlight)return;
+  if(connectionInFlight){
+   connectionMessage("A Flagsmith check is already running. Wait for its result before starting another.","pending");
+   return;
+  }
+  const isRecheck=connected;
   connectionInFlight=true;
-  const connectButton=$("connect-form").querySelector("button[type=submit]");
   connectButton.disabled=true;
-  connectButton.textContent="Connecting to Flagsmith…";
-  connectionMessage("Connecting to the FlagPilot Development environment…","pending");
+  connectButton.textContent=isRecheck?"Rechecking Flagsmith…":"Connecting to Flagsmith…";
+  connectionMessage(isRecheck?"Refreshing the feature and experiment assignment from Flagsmith…":"Connecting to the FlagPilot Development environment…","pending");
   let connectionSucceeded=false;
   try{
   if(!window.flagsmith)throw new Error("Flagsmith SDK did not load. Refresh and try again.");
@@ -115,7 +119,6 @@
         ?`Experiment returned, but this visitor is not enrolled. Confirm the experiment is running in Development and that its audience includes this identity. No conversion was sent.`
         :`Feature loaded, but Flagsmith returned no experiment metadata. It may still be a draft/not running or not linked to this feature. No exposure or conversion was recorded.`);
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
-  scheduleExperimentRefresh();
   connectionSucceeded=true;
   connectionMessage(!featureEnabled
    ?"Connected successfully. The feature exists but is disabled because the experiment is still a draft. No exposure or conversion before protected start approval."
@@ -134,7 +137,20 @@
  }
  }
  async function newVisitor(){identity=`fp-demo-${crypto.randomUUID()}`;localStorage.setItem(STORAGE_KEY,identity);conversionAttempted=false;text("identity-value",identity);connected=false;enrolled=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;if(!activeConfig){text("conversion-status","New synthetic visitor created. Connect Flagsmith to evaluate.");return;}try{await connect(activeConfig);}catch(e){text("connection-error",e instanceof Error?e.message:String(e));text("conversion-status","New identity could not be evaluated.");}}
- $("connect-form").addEventListener("submit",async e=>{e.preventDefault();try{await connect(readConfig());}catch(error){connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";$("connection-error").textContent=error instanceof Error?error.message:String(error);text("result-exposure","Not verified");text("conversion-status","No conversion has been sent.");}});
+ async function handleConnectionRequest(event){
+  if(event)event.preventDefault();
+  try{await connect(readConfig());}
+  catch(error){
+   connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;
+   text("connection-badge","ERROR");$("connection-badge").className="status status-off";
+   $("connection-error").textContent=error instanceof Error?error.message:String(error);
+   text("result-exposure","Not verified");text("conversion-status","No conversion has been sent.");
+  }
+ }
+ // Use a direct click handler for the visible action. Prevent the default submit
+ // so the form cannot invoke the same connection twice; retain Enter-key submit.
+ connectButton.addEventListener("click",handleConnectionRequest);
+ connectForm.addEventListener("submit",handleConnectionRequest);
  $("conversion-button").addEventListener("click",async()=>{
   if(!connected||!enrolled||!activeConfig||conversionAttempted)return;
   conversionAttempted=true;$("conversion-button").disabled=true;$("new-visitor").disabled=true;
@@ -162,25 +178,18 @@
   }finally{$("new-visitor").disabled=false;}
  });
  $("new-visitor").addEventListener("click",()=>{void newVisitor();});text("identity-value",identity);
- function scheduleExperimentRefresh(){
-  if(experimentRefreshTimer){clearInterval(experimentRefreshTimer);experimentRefreshTimer=null;}
-  if(connected&&!enrolled&&activeConfig){
-   experimentRefreshTimer=setInterval(()=>{if(document.visibilityState==="visible")void refreshIfNeeded();},15000);
-  }
- }
- async function refreshIfNeeded(){
-  if(document.visibilityState==="hidden"||!activeConfig||!connected||enrolled||resumeRefreshBusy)return;
-  const now=Date.now();if(now-lastResumeRefreshAt<5000)return;
-  lastResumeRefreshAt=now;resumeRefreshBusy=true;
-  try{await connect(activeConfig);}
-  catch(error){text("connection-error",error instanceof Error?error.message:String(error));}
-  finally{resumeRefreshBusy=false;}
- }
- document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void refreshIfNeeded();});
- window.addEventListener("focus",()=>{void refreshIfNeeded();});
+ // Do not poll or re-identify on focus/visibility changes. Moving focus into
+ // this iframe fires a focus event immediately before a user click; automatic
+ // work here used to seize connectionInFlight and swallow the Recheck click.
+ // The user controls rechecks, while the parent sends one explicit refresh
+ // after its protected start workflow has been verified as successful.
  window.addEventListener("message",event=>{
   if(event.origin!==window.location.origin||event.source!==window.parent||event.data?.type!=="flagpilot-refresh-demo")return;
-  void refreshIfNeeded();
+  if(!activeConfig||!connected||enrolled||connectionInFlight)return;
+  void connect(activeConfig).catch(error=>{
+   text("connection-error",error instanceof Error?error.message:String(error));
+   connectionMessage("Automatic post-start recheck failed. See the error details below.","error");
+  });
  });
  async function restoreLatestDemoConfig(){
   let saved=null;
