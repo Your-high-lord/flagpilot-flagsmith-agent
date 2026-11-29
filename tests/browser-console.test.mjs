@@ -55,6 +55,124 @@ test("embedded live demo iframe keeps a stable height at desktop, tablet and mob
   assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+test("Flagsmith response does not move the live demo vertically or create CLS",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  for(const width of [1280,390]){
+   let releaseFlagsmith;
+   let notifyFlagsmithStarted;
+   const flagsmithGate=new Promise(resolve=>{releaseFlagsmith=resolve;});
+   const flagsmithStarted=new Promise(resolve=>{notifyFlagsmithStarted=resolve;});
+   const page=await browser.newPage({viewport:{width,height:1000}});
+   await page.addInitScript(()=>{
+    localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({
+     environmentKey:"test-client-side-environment-key",
+     featureName:"fp_checkout",
+     controlLabel:"Continue",
+     eventName:"checkout_completed"
+    }));
+    window.__flagpilotLayoutShifts=[];
+    if(typeof PerformanceObserver!=="undefined"&&PerformanceObserver.supportedEntryTypes?.includes("layout-shift")){
+     window.__flagpilotLayoutObserver=new PerformanceObserver(list=>{
+      for(const entry of list.getEntries()){
+       if(!entry.hadRecentInput)window.__flagpilotLayoutShifts.push({
+        value:entry.value,
+        sources:(entry.sources||[]).map(source=>({
+         previousY:source.previousRect?.y??null,
+         currentY:source.currentRect?.y??null,
+         node:source.node?.id||source.node?.className||source.node?.tagName||null
+        }))
+       });
+      }
+     });
+     window.__flagpilotLayoutObserver.observe({type:"layout-shift"});
+    }
+   });
+   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({
+    status:200,contentType:"text/javascript",
+    body:`window.flagsmith={
+     async init(options){
+      const response=await fetch("/__flagpilot_test__/flags",{cache:"no-store",headers:{"X-Environment-Key":options.environmentID}});
+      if(!response.ok)throw new Error("Mock Flagsmith API request failed: "+response.status);
+     },
+     async identify(){},
+     getExperimentFlag(){return{enabled:false,value:"control"};},
+     trackEvent(){throw new Error("A disabled draft must not track an event.");},
+     async flushEvents(){throw new Error("A disabled draft must not flush events.");}
+    };`
+   }));
+   let receivedEnvironmentKey=null;
+   await page.route("**/__flagpilot_test__/flags",async route=>{
+    receivedEnvironmentKey=route.request().headers()["x-environment-key"]||null;
+    notifyFlagsmithStarted();
+    await flagsmithGate;
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({flags:[]})});
+   });
+   await page.goto(new URL("store.html",url).href);
+   await flagsmithStarted;
+   await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    window.__flagpilotLayoutObserver?.disconnect();
+    window.__flagpilotLayoutShifts=[];
+    if(typeof PerformanceObserver!=="undefined"&&PerformanceObserver.supportedEntryTypes?.includes("layout-shift")){
+     window.__flagpilotLayoutObserver=new PerformanceObserver(list=>{
+      for(const entry of list.getEntries()){
+       if(!entry.hadRecentInput)window.__flagpilotLayoutShifts.push({
+        value:entry.value,
+        sources:(entry.sources||[]).map(source=>({
+         previousY:source.previousRect?.y??null,
+         currentY:source.currentRect?.y??null,
+         node:source.node?.id||source.node?.className||source.node?.tagName||null
+        }))
+       });
+      }
+     });
+     window.__flagpilotLayoutObserver.observe({type:"layout-shift"});
+    }
+   });
+   const selectors={
+    layout:".layout",
+    productCard:".product-card",
+    sideColumn:".side-column",
+    identityPanel:".identity-panel",
+    resultPanel:".result-panel",
+    footnote:".footnote",
+    footer:"footer"
+   };
+   const measure=()=>page.evaluate(selectors=>{
+    const result={};
+    for(const [name,selector] of Object.entries(selectors)){
+     const element=document.querySelector(selector);
+     if(!element)throw new Error("Missing geometry target: "+selector);
+     const rect=element.getBoundingClientRect();
+     result[name]=Number((rect.top+window.scrollY).toFixed(2));
+    }
+    return result;
+   },selectors);
+   const before=await measure();
+   assert.equal(receivedEnvironmentKey,"test-client-side-environment-key","the simulated Flagsmith API must receive the configured client-side Environment Key");
+   releaseFlagsmith();
+   await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const after=await measure();
+   const cls=await page.evaluate(()=>window.__flagpilotLayoutShifts.reduce((total,entry)=>total+entry.value,0));
+   const movements=Object.fromEntries(Object.keys(before).map(key=>[key,Number((after[key]-before[key]).toFixed(2))]));
+   assert.ok(
+    Object.values(movements).every(delta=>Math.abs(delta)<=0.5),
+    "Flagsmith response moved demo elements vertically at viewport "+width+"px: "+JSON.stringify({before,after,movements,cls})
+   );
+   assert.ok(
+    cls<=0.001,
+    "Flagsmith response caused cumulative layout shift "+cls+" at viewport "+width+"px: "+JSON.stringify(await page.evaluate(()=>window.__flagpilotLayoutShifts))
+   );
+   await page.close();
+  }
+ }finally{releaseFlagsmithSafe();await browser.close();await new Promise(resolve=>server.close(resolve));}
+ function releaseFlagsmithSafe(){
+  // A pending route is released by its per-viewport page before it is closed.
+ }
+});
 test("controlled store demo sends the exact provisioned synthetic conversion event only after enrollment",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
