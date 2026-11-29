@@ -26,6 +26,61 @@ async function fixtureServer(reportData=report,provisioningData=provisioning,pro
  const address=server.address();assert.ok(address&&typeof address==="object");
  return{server,url:"http://127.0.0.1:"+address.port+"/index.html"};
 }
+test("embedded iframe and store content keep their Y positions through the real SDK request lifecycle",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  for(const width of [1280,390]){
+   let releaseFlagsmith;
+   let notifyFlagsmithStarted;
+   const flagsmithGate=new Promise(resolve=>{releaseFlagsmith=resolve;});
+   const flagsmithStarted=new Promise(resolve=>{notifyFlagsmithStarted=resolve;});
+   const page=await browser.newPage({viewport:{width,height:1000}});
+   await page.addInitScript(()=>{
+    localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({environmentKey:"test-client-side-environment-key",featureName:"fp_checkout",controlLabel:"Continue",eventName:"checkout_completed"}));
+    window.__flagpilotLayoutShifts=[];
+    if(typeof PerformanceObserver!=="undefined"&&PerformanceObserver.supportedEntryTypes?.includes("layout-shift")){
+     window.__flagpilotLayoutObserver=new PerformanceObserver(list=>{for(const entry of list.getEntries())if(!entry.hadRecentInput)window.__flagpilotLayoutShifts.push(entry.value);});
+     window.__flagpilotLayoutObserver.observe({type:"layout-shift"});
+    }
+   });
+   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:`window.flagsmith={async init(options){const response=await fetch("/__flagpilot_test__/flags",{cache:"no-store",headers:{"X-Environment-Key":options.environmentID}});if(!response.ok)throw new Error("Mock Flagsmith API request failed: "+response.status);},async identify(){},getExperimentFlag(){return{enabled:false,value:"control"};},trackEvent(){throw new Error("A disabled draft must not track an event.");},async flushEvents(){throw new Error("A disabled draft must not flush events.");}};`}));
+   let receivedEnvironmentKey=null;
+   await page.route("**/__flagpilot_test__/flags",async route=>{receivedEnvironmentKey=route.request().headers()["x-environment-key"]||null;notifyFlagsmithStarted();await flagsmithGate;await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({flags:[]})});});
+   await page.goto(url);
+   const iframe=page.locator("#live-demo-frame");
+   await iframe.scrollIntoViewIfNeeded();
+   const frame=page.frameLocator("#live-demo-frame");
+   await frame.locator("#connection-badge").waitFor();
+   await flagsmithStarted;
+   await page.evaluate(async()=>{
+    await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    window.__flagpilotLayoutObserver?.disconnect();window.__flagpilotLayoutShifts=[];
+    if(typeof PerformanceObserver!=="undefined"&&PerformanceObserver.supportedEntryTypes?.includes("layout-shift")){
+     window.__flagpilotLayoutObserver=new PerformanceObserver(list=>{for(const entry of list.getEntries())if(!entry.hadRecentInput)window.__flagpilotLayoutShifts.push(entry.value);});
+     window.__flagpilotLayoutObserver.observe({type:"layout-shift"});
+    }
+   });
+   const selectors=[".layout",".product-card",".side-column",".identity-panel",".result-panel",".footnote","footer"];
+   const measure=async()=>({
+    iframeY:await iframe.evaluate(element=>Number((element.getBoundingClientRect().top+window.scrollY).toFixed(2))),
+    child:await frame.locator("body").evaluate((body,selectors)=>{
+     const result={};for(const selector of selectors){const element=body.querySelector(selector);if(!element)throw new Error("Missing layout target: "+selector);result[selector]=Number((element.getBoundingClientRect().top+body.ownerDocument.defaultView.scrollY).toFixed(2));}return result;
+    },selectors)
+   });
+   const before=await measure();
+   assert.equal(receivedEnvironmentKey,"test-client-side-environment-key","SDK request must carry the configured client-side Environment Key");
+   releaseFlagsmith();
+   await frame.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const after=await measure();
+   const cls=await page.evaluate(()=>window.__flagpilotLayoutShifts.reduce((sum,value)=>sum+value,0));
+   const deltas={iframeY:Number((after.iframeY-before.iframeY).toFixed(2)),...Object.fromEntries(selectors.map(selector=>[selector,Number((after.child[selector]-before.child[selector]).toFixed(2))]))};
+   assert.ok(Object.values(deltas).every(delta=>Math.abs(delta)<=0.5),"SDK response moved demo layout at "+width+"px: "+JSON.stringify({before,after,deltas,cls}));
+   assert.ok(cls<=0.001,"SDK response caused CLS "+cls+" at "+width+"px: "+JSON.stringify(await page.evaluate(()=>window.__flagpilotLayoutShifts)));
+   await page.close();
+  }
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
 test("embedded live demo iframe keeps a stable height at desktop, tablet and mobile widths",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
