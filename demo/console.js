@@ -523,7 +523,9 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
   const same=(existing.workflow_runs||[]).find(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.display_title===title&&run.status!=="completed");
   if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
   await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId,expected_variant:expectedVariant}})});
-  const requestedAt=Date.now();\n  sessionStorage.setItem(warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,expectedVariant),String(requestedAt));\n  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,expectedVariant,requestedAt};
+  const requestedAt=Date.now();
+  sessionStorage.setItem(warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,expectedVariant),String(requestedAt));
+  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,expectedVariant,requestedAt};
   notice.textContent="The "+(expectedVariant==="any"?"overall":expectedVariant)+" conversion verification was submitted. FlagPilot will check fresh warehouse results and require a post-exposure conversion in the selected variant.";
   button.textContent="Verification submitted";
   startMonitoring();await refresh();
