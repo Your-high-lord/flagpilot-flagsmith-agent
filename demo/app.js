@@ -1,7 +1,7 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,connectionInFlight=false,pendingParentRefresh=false,resumeRefreshBusy=false,lastResumeRefreshAt=0;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,conversionFlushed=false,activeExperiment=null,resolvedVariant=null,currentFlagValue="",currentTreatmentValue="",pendingWarehouseRequestId=null,connectionInFlight=false,pendingParentRefresh=false,resumeRefreshBusy=false,lastResumeRefreshAt=0;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
@@ -30,14 +30,30 @@
    request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();resolve(db);};
   });
  }
- async function hasConversionAttempt(eventIdentity){
+ async function readConversionAttempt(eventIdentity){
   const db=await openAttemptDb();
   try{
    return await new Promise((resolve,reject)=>{
     const tx=db.transaction(ATTEMPT_STORE,"readonly"),request=tx.objectStore(ATTEMPT_STORE).get(eventIdentity);
-    request.onsuccess=()=>resolve(Boolean(request.result));
+    request.onsuccess=()=>resolve(request.result||null);
     request.onerror=()=>reject(request.error||new Error("Could not read the persistent conversion safety state."));
     tx.onabort=()=>reject(tx.error||new Error("The persistent conversion safety read was aborted."));
+   });
+  }finally{db.close();}
+ }
+ async function markConversionAttemptFlushed(eventIdentity){
+  const db=await openAttemptDb();
+  try{
+   return await new Promise((resolve,reject)=>{
+    const tx=db.transaction(ATTEMPT_STORE,"readwrite"),store=tx.objectStore(ATTEMPT_STORE),request=store.get(eventIdentity);
+    request.onsuccess=()=>{
+     if(!request.result){tx.abort();return;}
+     store.put({...request.result,sdkFlushedAt:new Date().toISOString()});
+    };
+    request.onerror=()=>reject(request.error||new Error("Could not read the reserved conversion attempt before recording its SDK flush."));
+    tx.oncomplete=()=>resolve();
+    tx.onerror=()=>reject(tx.error||new Error("Could not persist the successful SDK flush."));
+    tx.onabort=()=>reject(tx.error||new Error("The SDK flush confirmation could not be persisted."));
    });
   }finally{db.close();}
  }
@@ -65,7 +81,7 @@
    });
   }finally{db.close();}
  }
- function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:$("event-name").value.trim()};}
+ function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:$("event-name").value.trim(),treatmentValue:currentTreatmentValue};}
  async function connect(config){
   if(connectionInFlight)return;
   connectionInFlight=true;
@@ -105,7 +121,12 @@
   enrolled=featureEnabled&&experiment?.inExperiment===true;
   const hasExperiment=!!experiment;
   // If durable deduplication state cannot be read, connection fails closed.
-  conversionAttempted=enrolled?await hasConversionAttempt(identity):false;
+  const conversionRecord=enrolled?await readConversionAttempt(identity):null;
+  conversionAttempted=Boolean(conversionRecord);
+  conversionFlushed=Boolean(conversionRecord?.sdkFlushedAt);
+  activeExperiment=experiment;
+  currentFlagValue=value;
+  resolvedVariant=value==="control"||value===config.controlLabel?"control":config.treatmentValue&&value===config.treatmentValue?"treatment":null;
   text("result-value",value);
   text("result-exposure",!featureEnabled
     ?"Feature disabled · no exposure"
@@ -118,11 +139,12 @@
   $("connection-badge").className=!featureEnabled||enrolled?"status status-ready":"status status-off";$("identity-badge").className="status status-ready";
   connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!featureEnabled||!hasExperiment;
   if(!featureEnabled)text("result-event","Blocked · waiting for experiment start");
+  else if(conversionAttempted)text("result-event",conversionFlushed?"SDK flush completed":"Delivery uncertain · do not retry");
   text("conversion-status",!featureEnabled
     ?`Draft is disabled; expected pre-start state; no exposure or conversion was recorded. Reconnect after protected start approval to verify enrolment.`
     :enrolled
       ?conversionAttempted
-        ?`A conversion attempt for ${identity} is already recorded. Generate a new synthetic visitor before testing another conversion.`
+        ?conversionFlushed?"A synthetic conversion was flushed. Recheck Flagsmith to request warehouse verification; do not resend this identity.":"A conversion attempt is reserved but its SDK flush is unconfirmed. Do not retry this identity."
         :`Loaded '${label}' and confirmed enrolment in ${experiment.name} (#${experiment.id}).`
       :hasExperiment
         ?`Experiment returned, but this visitor is not enrolled. Confirm the experiment is running in Development and that its audience includes this identity. No conversion was sent.`
@@ -132,7 +154,7 @@
   connectionMessage(!featureEnabled
    ?"Connected successfully; feature exists but is disabled because the experiment is still a draft. Approve protected flagsmith-start after verifying the resource details."
    :enrolled
-     ?`Connected and enrolled in ${experiment.name} (#${experiment.id}). One synthetic conversion is available for this visitor.`
+     ?conversionAttempted?(conversionFlushed?"Connected and enrolled. A prior conversion flush is recorded; Recheck Flagsmith will request warehouse verification.":"Connected and enrolled, but a previous conversion flush is unconfirmed."):`Connected and enrolled in ${experiment.name} (#${experiment.id}). One synthetic conversion is available for this visitor.`
      :hasExperiment
        ?"Flagsmith responded, but this visitor is not enrolled. Check that the experiment is running and includes this identity."
        :"Feature found, but no active experiment metadata was returned. No conversion was sent.","success");
@@ -152,8 +174,25 @@
   }
  }
  }
- async function newVisitor(){identity=`fp-demo-${crypto.randomUUID()}`;localStorage.setItem(STORAGE_KEY,identity);conversionAttempted=false;text("identity-value",identity);connected=false;enrolled=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;if(!activeConfig){text("conversion-status","New synthetic visitor created. Connect Flagsmith to evaluate.");return;}try{await connect(activeConfig);}catch(e){text("connection-error",e instanceof Error?e.message:String(e));text("conversion-status","New identity could not be evaluated.");}}
- $("connect-form").addEventListener("submit",async e=>{e.preventDefault();try{await connect(readConfig());}catch(error){connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";$("connection-error").textContent=error instanceof Error?error.message:String(error);text("result-exposure","Not verified");text("conversion-status","No conversion has been sent.");}});
+ async function newVisitor(){identity=`fp-demo-${crypto.randomUUID()}`;localStorage.setItem(STORAGE_KEY,identity);conversionAttempted=false;conversionFlushed=false;activeExperiment=null;resolvedVariant=null;text("identity-value",identity);connected=false;enrolled=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;if(!activeConfig){text("conversion-status","New synthetic visitor created. Connect Flagsmith to evaluate.");return;}try{await connect(activeConfig);}catch(e){text("connection-error",e instanceof Error?e.message:String(e));text("conversion-status","New identity could not be evaluated.");}}
+ function requestWarehouseVerification(){
+  if(!conversionAttempted){text("conversion-status","Flagsmith refreshed. No warehouse verification was requested because this visitor has not attempted a synthetic conversion.");return;}
+  if(!conversionFlushed){text("conversion-status","Flagsmith refreshed, but this visitor’s conversion has no confirmed SDK flush. The one-shot attempt is preserved; automatic warehouse verification is blocked.");return;}
+  if(!connected||!enrolled||!activeExperiment||!Number.isSafeInteger(activeExperiment.id)||activeExperiment.id<=0){text("conversion-status","Flagsmith refreshed, but this identity is not confirmed as enrolled in an active experiment. No warehouse workflow was requested.");return;}
+  if(resolvedVariant!=="control"&&resolvedVariant!=="treatment"){text("conversion-status","Flagsmith refreshed, but the returned variation does not match the latest approved control/treatment values. No warehouse workflow was requested.");return;}
+  if(window.parent===window){text("conversion-status","The SDK refresh succeeded. Open this demo inside the FlagPilot dashboard to request protected warehouse verification.");return;}
+  const requestId=crypto.randomUUID();pendingWarehouseRequestId=requestId;
+  const button=$("connect-form").querySelector("button[type=submit]");
+  button.disabled=true;button.textContent="Requesting warehouse verification…";
+  text("conversion-status","Flagsmith refreshed. The prior synthetic conversion was flushed; requesting warehouse verification for the "+resolvedVariant+" variation…");
+  window.parent.postMessage({type:"flagpilot-warehouse-verification-request",requestId,experimentId:activeExperiment.id,featureName:activeConfig.featureName,eventName:activeConfig.eventName,variant:resolvedVariant,variationValue:currentFlagValue},window.location.origin);
+ }
+ $("connect-form").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const isRecheck=sdkInitialised&&sdkIdentity===identity;
+  try{await connect(readConfig());if(isRecheck)requestWarehouseVerification();}
+  catch(error){connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";$("connection-error").textContent=error instanceof Error?error.message:String(error);text("result-exposure","Not verified");text("conversion-status","No conversion has been sent.");}
+ });
  $("conversion-button").addEventListener("click",async()=>{
   if(!connected||!enrolled||!activeConfig||conversionAttempted)return;
   conversionAttempted=true;$("conversion-button").disabled=true;$("new-visitor").disabled=true;
@@ -168,8 +207,10 @@
    }
    window.flagsmith.trackEvent(activeConfig.eventName,{metadata:{source:"flagpilot_demo",synthetic:true}});
    await window.flagsmith.flushEvents();
+   await markConversionAttemptFlushed(eventIdentity);
+   conversionFlushed=true;
    text("result-event","SDK flush completed");
-   text("conversion-status",`One synthetic conversion attempt '${activeConfig.eventName}' was flushed for ${eventIdentity}. Verify ingestion in the warehouse; do not retry this identity.`);
+   text("conversion-status",`One synthetic conversion attempt '${activeConfig.eventName}' was flushed for ${eventIdentity}. Click Recheck Flagsmith to request warehouse verification; do not retry this identity.`);
   }catch(e){
    if(!reserved){
     text("result-event","Persistent safety reservation failed");
@@ -206,8 +247,14 @@
   else void refreshAfterVisibilityResume();
  });
  window.addEventListener("message",event=>{
-  if(event.origin!==window.location.origin||event.source!==window.parent||event.data?.type!=="flagpilot-refresh-demo")return;
-  void refreshAfterParentStart();
+  if(event.origin!==window.location.origin||event.source!==window.parent)return;
+  if(event.data?.type==="flagpilot-refresh-demo"){void refreshAfterParentStart();return;}
+  if(event.data?.type==="flagpilot-warehouse-verification-result"&&typeof event.data.requestId==="string"&&event.data.requestId===pendingWarehouseRequestId){
+   pendingWarehouseRequestId=null;
+   const button=$("connect-form").querySelector("button[type=submit]");
+   button.disabled=false;button.textContent="Recheck Flagsmith";
+   text("conversion-status",typeof event.data.message==="string"?event.data.message:event.data.status==="submitted"?"Warehouse verification was submitted. Check Runs & approvals for the result.":"Warehouse verification was not submitted.");
+  }
  });
  async function restoreLatestDemoConfig(){
   let saved=null;
@@ -216,21 +263,24 @@
    $("environment-key").value=typeof saved.environmentKey==="string"?saved.environmentKey:"";
    $("feature-name").value=typeof saved.featureName==="string"?saved.featureName:"fp_signup_button_label_2f6d0eaad3";
    $("control-label").value=typeof saved.controlLabel==="string"?saved.controlLabel:"Start free trial";
+   currentTreatmentValue=typeof saved.treatmentValue==="string"?saved.treatmentValue:"";
   }
   $("event-name").value=DEFAULT_DEMO_CONVERSION_EVENT;
   try{
    const response=await fetch("data/latest-provisioning.json?ts="+Date.now(),{cache:"no-store"});
    if(response.ok){
-    const data=await response.json(),artifact=data.artifact||{},feature=artifact.result?.feature,metric=artifact.result?.metric,proposal=artifact.proposal;
+    const data=await response.json(),artifact=data.artifact||{},feature=artifact.result?.feature,metric=artifact.result?.metric,proposal=artifact.proposal,treatment=artifact.result?.treatment||proposal?.treatment;
     if(typeof feature?.name==="string"&&/^[a-z][a-z0-9_]*$/.test(feature.name)){
      if(typeof metric?.eventName!=="string"||!/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(metric.eventName)||metric.eventName.startsWith("$"))throw new Error("The latest provisioning artifact has no valid case-sensitive metric event name. The SDK demo will not send an event.");
      $("event-name").value=metric.eventName;
      $("feature-name").value=feature.name;
+     currentTreatmentValue=typeof treatment?.value==="string"?treatment.value.trim():"";
      if(typeof proposal?.controlLabel==="string"&&proposal.controlLabel.trim())$("control-label").value=proposal.controlLabel;
      if(saved&&typeof saved==="object"){
       saved.featureName=feature.name;
       saved.controlLabel=$("control-label").value;
       saved.eventName=metric.eventName;
+      saved.treatmentValue=currentTreatmentValue;
       localStorage.setItem(CONFIG_KEY,JSON.stringify(saved));
      }
     }
