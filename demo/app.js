@@ -139,6 +139,7 @@
   $("connection-badge").className=!featureEnabled||enrolled?"status status-ready":"status status-off";$("identity-badge").className="status status-ready";
   connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!featureEnabled||!hasExperiment;
   if(!featureEnabled)text("result-event","Blocked · waiting for experiment start");
+  else if(conversionAttempted)text("result-event",conversionFlushed?"SDK flush completed":"Delivery uncertain · do not retry");
   text("conversion-status",!featureEnabled
     ?`Draft is disabled; expected pre-start state; no exposure or conversion was recorded. Reconnect after protected start approval to verify enrolment.`
     :enrolled
