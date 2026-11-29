@@ -1,7 +1,7 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,conversionFlushed=false,activeExperiment=null,resolvedVariant=null,currentTreatmentValue="",pendingWarehouseRequestId=null,connectionInFlight=false,pendingParentRefresh=false,resumeRefreshBusy=false,lastResumeRefreshAt=0;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,conversionFlushed=false,activeExperiment=null,resolvedVariant=null,currentFlagValue="",currentTreatmentValue="",pendingWarehouseRequestId=null,connectionInFlight=false,pendingParentRefresh=false,resumeRefreshBusy=false,lastResumeRefreshAt=0;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
@@ -125,6 +125,7 @@
   conversionAttempted=Boolean(conversionRecord);
   conversionFlushed=Boolean(conversionRecord?.sdkFlushedAt);
   activeExperiment=experiment;
+  currentFlagValue=value;
   resolvedVariant=value==="control"||value===config.controlLabel?"control":config.treatmentValue&&value===config.treatmentValue?"treatment":null;
   text("result-value",value);
   text("result-exposure",!featureEnabled
@@ -180,8 +181,10 @@
   if(resolvedVariant!=="control"&&resolvedVariant!=="treatment"){text("conversion-status","Flagsmith refreshed, but the returned variation does not match the latest approved control/treatment values. No warehouse workflow was requested.");return;}
   if(window.parent===window){text("conversion-status","The SDK refresh succeeded. Open this demo inside the FlagPilot dashboard to request protected warehouse verification.");return;}
   const requestId=crypto.randomUUID();pendingWarehouseRequestId=requestId;
+  const button=$("connect-form").querySelector("button[type=submit]");
+  button.disabled=true;button.textContent="Requesting warehouse verification…";
   text("conversion-status","Flagsmith refreshed. The prior synthetic conversion was flushed; requesting warehouse verification for the "+resolvedVariant+" variation…");
-  window.parent.postMessage({type:"flagpilot-warehouse-verification-request",requestId,experimentId:activeExperiment.id,variant:resolvedVariant},window.location.origin);
+  window.parent.postMessage({type:"flagpilot-warehouse-verification-request",requestId,experimentId:activeExperiment.id,variant:resolvedVariant,variationValue:currentFlagValue},window.location.origin);
  }
  $("connect-form").addEventListener("submit",async e=>{
   e.preventDefault();
@@ -247,6 +250,8 @@
   if(event.data?.type==="flagpilot-refresh-demo"){void refreshAfterParentStart();return;}
   if(event.data?.type==="flagpilot-warehouse-verification-result"&&typeof event.data.requestId==="string"&&event.data.requestId===pendingWarehouseRequestId){
    pendingWarehouseRequestId=null;
+   const button=$("connect-form").querySelector("button[type=submit]");
+   button.disabled=false;button.textContent="Recheck Flagsmith";
    text("conversion-status",typeof event.data.message==="string"?event.data.message:event.data.status==="submitted"?"Warehouse verification was submitted. Check Runs & approvals for the result.":"Warehouse verification was not submitted.");
   }
  });
