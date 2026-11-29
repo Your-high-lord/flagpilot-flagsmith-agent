@@ -26,7 +26,36 @@ async function fixtureServer(reportData=report,provisioningData=provisioning,pro
  const address=server.address();assert.ok(address&&typeof address==="object");
  return{server,url:"http://127.0.0.1:"+address.port+"/index.html"};
 }
-test("dashboard loads, renders report, and parses workflow run ID without browser errors",async()=>{
+test("embedded live demo iframe keeps a stable height at desktop, tablet and mobile widths",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  const errors=[];page.on("pageerror",error=>errors.push(error.message));
+  const frame=page.locator("#live-demo-frame");
+  for(const [width,expectedHeight] of [[1280,"1320px"],[768,"2050px"],[390,"2050px"]]){
+   await page.setViewportSize({width,height:1000});
+   await page.goto(url);
+   await frame.waitFor();
+   await frame.evaluate(element=>element.contentWindow.document.readyState);
+   const before=await frame.evaluate(element=>getComputedStyle(element).height);
+   assert.equal(before,expectedHeight,"iframe should use the fixed responsive height at "+width+"px");
+   await page.evaluate(()=>{
+    const iframe=document.querySelector("#live-demo-frame");
+    window.dispatchEvent(new MessageEvent("message",{
+     origin:window.location.origin,
+     source:iframe.contentWindow,
+     data:{type:"flagpilot-store-height",height:2900}
+    }));
+   });
+   await page.waitForTimeout(40);
+   assert.equal(await frame.evaluate(element=>element.style.height),"","child height messages must not mutate the parent iframe height");
+   assert.equal(await frame.evaluate(element=>getComputedStyle(element).height),expectedHeight,"iframe height must remain stable after child layout changes");
+  }
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+test("controlled store demo sends the exact provisioned synthetic conversion event only after enrollment",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -225,6 +254,64 @@ test("integration status cards never overlap copy or overflow at desktop, tablet
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
+test("SDK connect button shows busy, success and recheck states for a disabled draft feature",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   let releaseInit;
+   window.__sdkInitGate=new Promise(resolve=>{releaseInit=resolve;});
+   window.__releaseSdkInit=releaseInit;
+   window.__sdkInitStarted=false;
+   window.__sdkIdentities=0;
+   window.flagsmith={
+    async init(){window.__sdkInitStarted=true;await window.__sdkInitGate;},
+    async identify(){window.__sdkIdentities++;},
+    getExperimentFlag(){return{enabled:false,value:"control"};},
+    trackEvent(){throw new Error("A draft must not send conversions.");},
+    async flushEvents(){throw new Error("A draft must not flush conversions.");}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  const button=page.locator("#connect-form button[type=submit]");
+  assert.equal(await button.innerText(),"Connect & load variation");
+  await page.locator("#environment-key").fill("public-development-sdk-key");
+  await button.click();
+  await page.waitForFunction(()=>window.__sdkInitStarted===true);
+  assert.equal(await button.innerText(),"Connecting to Flagsmith…");
+  assert.equal(await button.isDisabled(),true);
+  assert.match(await page.locator("#connection-feedback").innerText(),/Connecting to the FlagPilot Development environment/);
+  await page.evaluate(()=>window.__releaseSdkInit());
+  await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector("#connect-form button[type=submit]")?.textContent==="Recheck Flagsmith");
+  assert.equal(await button.isDisabled(),false);
+  assert.match(await page.locator("#connection-feedback").innerText(),/feature exists but is disabled because the experiment is still a draft/);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+  assert.equal(await page.locator("#new-visitor").isDisabled(),true);
+  await button.click();
+  await page.waitForFunction(()=>document.querySelector("#connect-form button[type=submit]")?.textContent==="Recheck Flagsmith");
+  assert.equal(await page.evaluate(()=>window.__sdkIdentities),2);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+test("SDK connect button exposes errors and returns to a retryable state",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{window.flagsmith={async init(){throw new Error("simulated Development key rejection");},async identify(){},getExperimentFlag(){return null;}};});
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  await page.locator("#environment-key").fill("public-development-sdk-key");
+  const button=page.locator("#connect-form button[type=submit]");
+  await button.click();
+  await page.getByText("ERROR",{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector("#connect-form button[type=submit]")?.textContent==="Retry connection");
+  assert.equal(await button.isDisabled(),false);
+  assert.match(await page.locator("#connection-feedback").innerText(),/simulated Development key rejection/);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
 test("controlled store demo sends the exact provisioned synthetic conversion event only after enrollment",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
