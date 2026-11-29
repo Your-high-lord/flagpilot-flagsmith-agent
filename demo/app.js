@@ -130,7 +130,7 @@
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
   connectionSucceeded=true;
   connectionMessage(!featureEnabled
-   ?"Feature found, but disabled: this draft has not been started. Approve the protected flagsmith-start step to run the experiment."
+   ?"Connected successfully; feature exists but is disabled because the experiment is still a draft. Approve protected flagsmith-start after verifying the resource details."
    :enrolled
      ?`Connected and enrolled in ${experiment.name} (#${experiment.id}). One synthetic conversion is available for this visitor.`
      :hasExperiment
