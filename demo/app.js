@@ -118,8 +118,10 @@
   const candidate=flag.experiment;
   const experiment=candidate&&typeof candidate==="object"&&typeof candidate.id==="number"&&Number.isSafeInteger(candidate.id)&&candidate.id>0&&typeof candidate.name==="string"&&candidate.name.trim().length>0?candidate:null;
   const featureEnabled=flag.enabled===true;
-  enrolled=featureEnabled&&experiment?.inExperiment===true;
   const hasExperiment=!!experiment;
+  const outsideExperiment=hasExperiment&&experiment.inExperiment===false;
+  const disabledWhileEnrolled=hasExperiment&&experiment.inExperiment===true&&!featureEnabled;
+  enrolled=featureEnabled&&experiment?.inExperiment===true;
   // If durable deduplication state cannot be read, connection fails closed.
   const conversionRecord=enrolled?await readConversionAttempt(identity):null;
   conversionAttempted=Boolean(conversionRecord);
@@ -128,37 +130,54 @@
   currentFlagValue=value;
   resolvedVariant=value==="control"||value===config.controlLabel?"control":config.treatmentValue&&value===config.treatmentValue?"treatment":null;
   text("result-value",value);
-  text("result-exposure",!featureEnabled
-    ?"Feature disabled · no exposure"
-    :enrolled
-      ?`Enrolled · ${experiment.name} (#${experiment.id})`
-      :hasExperiment
-        ?`Not enrolled · ${experiment.name} (#${experiment.id})`
-        :"No experiment metadata returned");
-  text("connection-badge",!featureEnabled?"CONNECTED · FLAG DISABLED":enrolled?"ENROLLED":hasExperiment?"CONNECTED · NOT ENROLLED":"NO ACTIVE EXPERIMENT");
-  $("connection-badge").className=!featureEnabled||enrolled?"status status-ready":"status status-off";$("identity-badge").className="status status-ready";
-  connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!featureEnabled||!hasExperiment;
-  if(!featureEnabled)text("result-event","Blocked · waiting for experiment start");
+  text("result-exposure",outsideExperiment
+    ?`Not enrolled · ${experiment.name} (#${experiment.id})`
+    :disabledWhileEnrolled
+      ?`Experiment reports enrolment, but feature is disabled · ${experiment.name} (#${experiment.id})`
+      :enrolled
+        ?`Enrolled · ${experiment.name} (#${experiment.id})`
+        :hasExperiment
+          ?`Experiment assignment not confirmed · ${experiment.name} (#${experiment.id})`
+          :!featureEnabled
+            ?"Feature disabled · no exposure"
+            :"No experiment metadata returned");
+  const badgeText=outsideExperiment?"CONNECTED · NOT ENROLLED":disabledWhileEnrolled?"CONNECTED · CONFIGURATION ERROR":!featureEnabled?"CONNECTED · FLAG DISABLED":enrolled?"ENROLLED":hasExperiment?"CONNECTED · NOT ENROLLED":"NO ACTIVE EXPERIMENT";
+  text("connection-badge",badgeText);
+  $("connection-badge").className=disabledWhileEnrolled?"status status-off":"status status-ready";$("identity-badge").className="status status-ready";
+  connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!hasExperiment||disabledWhileEnrolled;
+  if(outsideExperiment)text("result-event","Not enrolled · no conversion sent");
+  else if(disabledWhileEnrolled)text("result-event","Blocked · feature disabled despite experiment enrolment");
+  else if(!featureEnabled)text("result-event","Blocked · feature disabled; no conversion sent");
   else if(conversionAttempted)text("result-event",conversionFlushed?"SDK flush completed":"Delivery uncertain · do not retry");
-  text("conversion-status",!featureEnabled
-    ?`Draft is disabled; expected pre-start state; no exposure or conversion was recorded. Reconnect after protected start approval to verify enrolment.`
-    :enrolled
-      ?conversionAttempted
-        ?conversionFlushed?"A synthetic conversion was flushed. Recheck Flagsmith to request warehouse verification; do not resend this identity.":"A conversion attempt is reserved but its SDK flush is unconfirmed. Do not retry this identity."
-        :`Loaded '${label}' and confirmed enrolment in ${experiment.name} (#${experiment.id}).`
-      :hasExperiment
-        ?`Experiment returned, but this visitor is not enrolled. Confirm the experiment is running in Development and that its audience includes this identity. No conversion was sent.`
-        :`Feature loaded, but Flagsmith returned no experiment metadata. It may still be a draft/not running or not linked to this feature. No exposure or conversion was recorded.`);
+  text("conversion-status",outsideExperiment
+    ?`This visitor is outside the ${experiment.name} (#${experiment.id}) experiment cohort. No exposure or conversion was recorded. Generate a new demo visitor to test another identity.`
+    :disabledWhileEnrolled
+      ?`Flagsmith reports this visitor as enrolled in ${experiment.name} (#${experiment.id}), but also returned enabled=false. No exposure or conversion was sent. Check the live Development feature state and experiment rollout configuration.`
+      :!featureEnabled
+        ?`Flagsmith returned this feature as disabled and provided no active experiment assignment. Confirm that the client-side Environment Key points to the same Development environment as the running experiment. No exposure or conversion was recorded.`
+        :enrolled
+          ?conversionAttempted
+            ?conversionFlushed?"A synthetic conversion was flushed. Recheck Flagsmith to request warehouse verification; do not resend this identity.":"A conversion attempt is reserved but its SDK flush is unconfirmed. Do not retry this identity."
+            :`Loaded '${label}' and confirmed enrolment in ${experiment.name} (#${experiment.id}).`
+          :hasExperiment
+            ?`Experiment metadata was returned, but this visitor's assignment is not confirmed. No conversion was sent.`
+            :`Feature loaded, but Flagsmith returned no experiment metadata. The experiment may not be running in this environment or may not be linked to this feature. No conversion was sent.`);
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
   connectionSucceeded=true;
-  connectionMessage(!featureEnabled
-   ?"Connected successfully; feature exists but is disabled because the experiment is still a draft. Approve protected flagsmith-start after verifying the resource details."
-   :enrolled
-     ?conversionAttempted?(conversionFlushed?"Connected and enrolled. A prior conversion flush is recorded; Recheck Flagsmith will request warehouse verification.":"Connected and enrolled, but a previous conversion flush is unconfirmed."):`Connected and enrolled in ${experiment.name} (#${experiment.id}). One synthetic conversion is available for this visitor.`
-     :hasExperiment
-       ?"Flagsmith responded, but this visitor is not enrolled. Check that the experiment is running and includes this identity."
-       :"Feature found, but no active experiment metadata was returned. No conversion was sent.","success");
+  const connectionText=outsideExperiment
+    ?`Connected. ${experiment.name} (#${experiment.id}) is running, but this visitor is outside its rollout. Generate a new demo visitor to test another identity.`
+    :disabledWhileEnrolled
+      ?`Flagsmith returned inExperiment=true but enabled=false for ${experiment.name} (#${experiment.id}). This is an inconsistent feature response; no conversion was sent.`
+      :!featureEnabled
+        ?"Connected to Flagsmith, but the feature is disabled and no active experiment metadata was returned. Verify the Development Environment Key and experiment environment."
+        :enrolled
+          ?conversionAttempted?(conversionFlushed?"Connected and enrolled. A prior conversion flush is recorded; Recheck Flagsmith will request warehouse verification.":"Connected and enrolled, but a previous conversion flush is unconfirmed."):`Connected and enrolled in ${experiment.name} (#${experiment.id}). One synthetic conversion is available for this visitor.`
+          :hasExperiment
+            ?`Flagsmith returned experiment metadata for ${experiment.name} (#${experiment.id}), but this visitor's assignment is not confirmed. No conversion was sent.`
+            :"Feature found, but no active experiment metadata was returned. No conversion was sent.";
+  connectionMessage(connectionText,disabledWhileEnrolled?"error":"success");
   connectionTimestamp("Last checked");
+  
  }catch(error){
   connectionMessage("Connection failed. See the error details below.","error");
   connectionTimestamp("Last attempt");
