@@ -208,10 +208,8 @@ async function handleEmbeddedWarehouseVerification(event){
    throw new Error("The latest provisioning artifact does not contain a verified control configuration.");
   if(data.variant==="treatment"&&(!result.treatment.key||!result.treatment.value))
    throw new Error("The latest provisioning artifact does not contain a verified treatment variation.");
-  if(!Array.isArray(latestStartRuns)||!latestStartRuns.length){
-   const runData=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
-   latestStartRuns=relevantStartRuns(runData.workflow_runs||[]);
-  }
+  const runData=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
+  latestStartRuns=relevantStartRuns(runData.workflow_runs||[]);
   const expectedStartTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
   const successfulStart=latestStartRuns.filter(run=>run.path===".github/workflows/start-experiment.yml"&&
    run.head_branch==="main"&&run.display_title===expectedStartTitle&&run.status==="completed"&&run.conclusion==="success")
