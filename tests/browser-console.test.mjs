@@ -137,6 +137,16 @@ test("Flagsmith response does not move the live demo vertically or create CLS",a
      eventName:"checkout_completed"
     }));
     window.__flagpilotLayoutShifts=[];
+    window.flagsmith={
+     async init(options){
+      const response=await fetch("/__flagpilot_test__/flags",{cache:"no-store",headers:{"X-Environment-Key":options.environmentID}});
+      if(!response.ok)throw new Error("Mock Flagsmith API request failed: "+response.status);
+     },
+     async identify(){},
+     getExperimentFlag(){return{enabled:false,value:"control"};},
+     trackEvent(){throw new Error("A disabled draft must not track an event.");},
+     async flushEvents(){throw new Error("A disabled draft must not flush events.");}
+    };
     if(typeof PerformanceObserver!=="undefined"&&PerformanceObserver.supportedEntryTypes?.includes("layout-shift")){
      window.__flagpilotLayoutObserver=new PerformanceObserver(list=>{
       for(const entry of list.getEntries()){
@@ -153,19 +163,7 @@ test("Flagsmith response does not move the live demo vertically or create CLS",a
      window.__flagpilotLayoutObserver.observe({type:"layout-shift"});
     }
    });
-   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({
-    status:200,contentType:"text/javascript",
-    body:`window.flagsmith={
-     async init(options){
-      const response=await fetch("/__flagpilot_test__/flags",{cache:"no-store",headers:{"X-Environment-Key":options.environmentID}});
-      if(!response.ok)throw new Error("Mock Flagsmith API request failed: "+response.status);
-     },
-     async identify(){},
-     getExperimentFlag(){return{enabled:false,value:"control"};},
-     trackEvent(){throw new Error("A disabled draft must not track an event.");},
-     async flushEvents(){throw new Error("A disabled draft must not flush events.");}
-    };`
-   }));
+   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
    let receivedEnvironmentKey=null;
    await page.route("**/__flagpilot_test__/flags",async route=>{
     receivedEnvironmentKey=route.request().headers()["x-environment-key"]||null;
