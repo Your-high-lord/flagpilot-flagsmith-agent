@@ -5,7 +5,7 @@ import type {InstrumentationSourceEvidence} from "../src/domain/instrumentation-
 const repositoryFullName="Your-high-lord/flagpilot-flagsmith-agent";
 const changedFiles=["src/components/Checkout.tsx"];
 const headSha="a".repeat(40),baseSha="b".repeat(40);
-const sourceEvidence:InstrumentationSourceEvidence={status:"flagsmith_sdk_call_found" as const,eventName:"checkout_started",sourceSha:headSha,scannedFiles:1,failedFiles:[],eventLiteralFound:true,trackingCallFound:true,matches:[{file:"src/components/Checkout.tsx",line:20,api:"trackEvent",sdk:"@flagsmith/flagsmith",receiver:"flagsmith"}],note:"Source code only; delivery is not verified."};
+const sourceEvidence:InstrumentationSourceEvidence={status:"flagsmith_sdk_call_found" as const,eventName:"checkout_started",sourceSha:headSha,scannedFiles:1,failedFiles:[],eventLiteralFound:true,trackingCallFound:true,matches:[{file:"src/components/Checkout.tsx",line:20,api:"trackEvent",sdk:"@flagsmith/flagsmith",receiver:"flagsmith"}],experimentFeatureMatches:[{file:"src/components/Checkout.tsx",line:12,api:"getExperimentFlag",sdk:"@flagsmith/flagsmith",receiver:"flagsmith",featureName:"fp_checkout_cta_copy"}],note:"Source code only; delivery is not verified."};
 const goodReview={
   verdict:"ready_for_experiment",
   changeSummary:"The PR adds a new checkout CTA option.",
@@ -33,10 +33,12 @@ function report(review:unknown=goodReview,overrides:Record<string,unknown>={}){r
   ...overrides
 };}
 const options={reviewRunId:12345,repositoryFullName,rolloutPercentage:10,timeframeDays:7,currentHeadSha:headSha,currentBaseSha:baseSha,sourceEvidence};
-test("converts an eligible PR review into a deterministic Flagsmith experiment proposal",()=>{
+test("preserves the source feature key while versioning experiment and metric resources",()=>{
   const result=prepareProposalFromReview(report(),options);
-  assert.match(result.proposal.featureName,/^fp_checkout_cta_copy_[a-f0-9]{10}$/);
+  assert.equal(result.proposal.featureName,"fp_checkout_cta_copy");
   assert.match(result.proposal.experimentName,/^FlagPilot: PR #42:/);
+  assert.match(result.proposal.metric.name,/[a-f0-9]{10}$/);
+  assert.equal(result.source.featureName,"fp_checkout_cta_copy");
   assert.equal(result.proposal.targetAudience,"all");
   assert.equal(result.proposal.rolloutPercentage,10);
   assert.equal(result.proposal.timeframeDays,7);
@@ -46,6 +48,22 @@ test("converts an eligible PR review into a deterministic Flagsmith experiment p
   assert.equal(result.source.instrumentationStatus,"flagsmith_sdk_call_found");
   assert.equal(result.source.sourceHeadSha,headSha);
 });
+test("refuses promotion when no exact experiment feature key was found in source",()=>assert.throws(
+  ()=>prepareProposalFromReview(report(),{...options,sourceEvidence:{...sourceEvidence,experimentFeatureMatches:[]}}),
+  /exact experiment feature key/
+));
+test("refuses promotion when the source feature key differs from the AI proposal",()=>assert.throws(
+  ()=>prepareProposalFromReview(report(),{...options,sourceEvidence:{...sourceEvidence,experimentFeatureMatches:[{...sourceEvidence.experimentFeatureMatches![0]!,featureName:"fp_different_flag"}]}}),
+  /exact experiment feature key/
+));
+test("refuses promotion when the source has multiple experiment feature keys",()=>assert.throws(
+  ()=>prepareProposalFromReview(report(),{...options,sourceEvidence:{...sourceEvidence,experimentFeatureMatches:[...sourceEvidence.experimentFeatureMatches!,{...sourceEvidence.experimentFeatureMatches![0]!,featureName:"fp_second_flag"}]}}),
+  /exact experiment feature key/
+));
+test("refuses a source feature key outside AI-identified changed code locations",()=>assert.throws(
+  ()=>prepareProposalFromReview(report(),{...options,sourceEvidence:{...sourceEvidence,experimentFeatureMatches:[{...sourceEvidence.experimentFeatureMatches![0]!,file:"src/other.ts"}]}}),
+  /exact experiment feature key/
+));
 test("refuses a PR review that says not a good experiment",()=>assert.throws(()=>prepareProposalFromReview(report({...goodReview,verdict:"not_a_good_experiment"}),options),/Only ready_for_experiment reviews/));
 test("refuses a PR review that needs engineering work",()=>assert.throws(()=>prepareProposalFromReview(report({...goodReview,verdict:"needs_engineering_work"}),options),/Only ready_for_experiment reviews/));
 test("refuses missing instrumentation",()=>assert.throws(()=>prepareProposalFromReview(report({...goodReview,metric:{...goodReview.metric,instrumentation:"missing"}}),options),/event must be present/));

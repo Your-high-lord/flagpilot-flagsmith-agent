@@ -29,6 +29,7 @@ export interface PreparedPrProposal{
     sourceBaseRef:string;
     sourceDefaultBranch:string;
     sourceEvidence:InstrumentationSourceEvidence;
+    featureName:string;
     implementationStatus:PrReview["implementationPlan"]["status"];
     manualStepsSaved:number;
   };
@@ -70,6 +71,11 @@ export function prepareProposalFromReview(value:unknown,options:PrReviewPromotio
   if(review.codeTargets.length===0)throw new Error("FlagPilot refused provisioning: the review did not identify a concrete changed code location.");
   const targetFiles=new Set(review.codeTargets.map(target=>target.file));
   if(!evidence.matches.some(match=>targetFiles.has(match.file)))throw new Error("FlagPilot refused provisioning: the Flagsmith SDK event call was not found in a code location identified by the PR review.");
+  const featureMatches=Array.isArray(evidence.experimentFeatureMatches)?evidence.experimentFeatureMatches:[];
+  const sourceFeatureNames=[...new Set(featureMatches.map(match=>match.featureName))];
+  if(sourceFeatureNames.length!==1||sourceFeatureNames[0]!==review.flag.name||
+    !featureMatches.some(match=>match.featureName===review.flag.name&&targetFiles.has(match.file)))
+    throw new Error("FlagPilot refused provisioning: the exact experiment feature key proposed by the review was not resolved from a Flagsmith getExperimentFlag call in an AI-identified changed code location.");
   if(review.implementationPlan.status==="not_applicable")throw new Error("FlagPilot refused provisioning: the AI marked implementation as not applicable.");
   const title=value.pullRequest.title.trim().replace(/\s+/g," ").slice(0,75);
   const rawProposal={
@@ -89,7 +95,10 @@ export function prepareProposalFromReview(value:unknown,options:PrReviewPromotio
   };
   const validated=validateProposal(rawProposal);
   const configurationVersion=JSON.stringify({sourceHeadSha:headSha,sourceBaseSha:baseSha,rolloutPercentage,timeframeDays,proposal:validated});
-  const proposal=withDeterministicNames(validated,pullRequest.url,configurationVersion);
+  const versioned=withDeterministicNames(validated,pullRequest.url,configurationVersion);
+  // Preserve the exact feature key read by the application; only experiment and
+  // metric resource names receive deterministic version suffixes.
+  const proposal={...versioned,featureName:review.flag.name};
   return{
     proposal,
     source:{
@@ -98,6 +107,7 @@ export function prepareProposalFromReview(value:unknown,options:PrReviewPromotio
       reviewRunId:runId,
       verdict:"ready_for_experiment",
       instrumentationStatus:"flagsmith_sdk_call_found",
+      featureName:review.flag.name,
       sourceHeadSha:headSha,
       sourceBaseSha:baseSha,
       sourceBaseRef:baseRef,

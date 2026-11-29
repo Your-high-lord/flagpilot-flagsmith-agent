@@ -7,6 +7,14 @@ export interface InstrumentationSourceMatch {
   sdk: "@flagsmith/flagsmith" | "window.flagsmith";
   receiver: string;
 }
+export interface ExperimentFeatureSourceMatch {
+  file: string;
+  line: number;
+  api: "getExperimentFlag";
+  sdk: "@flagsmith/flagsmith" | "window.flagsmith";
+  receiver: string;
+  featureName: string;
+}
 export interface InstrumentationSourceEvidence {
   status: "flagsmith_sdk_call_found" | "event_literal_only" | "not_found" | "incomplete";
   eventName: string;
@@ -16,6 +24,7 @@ export interface InstrumentationSourceEvidence {
   eventLiteralFound: boolean;
   trackingCallFound: boolean;
   matches: InstrumentationSourceMatch[];
+  experimentFeatureMatches?: ExperimentFeatureSourceMatch[];
   note: string;
 }
 const SDK_PACKAGE="@flagsmith/flagsmith";
@@ -99,8 +108,9 @@ function hasGlobalSdkReplacement(
   visit(sourceFile);
   return replaced;
 }
-function hasTrackEventMutation(
+function hasSdkMethodMutation(
   sourceFile:ts.SourceFile,
+  methodName:string,
   isSdkClient:(node:ts.Expression)=>boolean,
   reflectionMethod:(node:ts.Expression)=>ReflectionMutationMethod|undefined
 ):boolean{
@@ -108,18 +118,18 @@ function hasTrackEventMutation(
   const visit=(node:ts.Node):void=>{
     if(ts.isBinaryExpression(node)&&ASSIGNMENT_OPERATORS.has(node.operatorToken.kind)&&
       (ts.isPropertyAccessExpression(node.left)||ts.isElementAccessExpression(node.left))&&
-      propertyName(node.left)==="trackEvent"&&isSdkClient(node.left.expression))mutated=true;
+      propertyName(node.left)===methodName&&isSdkClient(node.left.expression))mutated=true;
     if(ts.isDeleteExpression(node)&&
       (ts.isPropertyAccessExpression(node.expression)||ts.isElementAccessExpression(node.expression))&&
-      propertyName(node.expression)==="trackEvent"&&isSdkClient(node.expression.expression))mutated=true;
+      propertyName(node.expression)===methodName&&isSdkClient(node.expression.expression))mutated=true;
     if(ts.isCallExpression(node)){
       const resolved=reflectionMethod(node.expression),args=node.arguments,target=args[0];
       if(resolved&&target&&isSdkClient(target)){
         const {api,method}=resolved;
         if(method==="*"||method==="setPrototypeOf")mutated=true;
-        else if(api==="Object"&&method==="assign"&&args.slice(1).some(source=>objectMayContainProperty(source,"trackEvent")))mutated=true;
-        else if((method==="defineProperty"||method==="set"||method==="deleteProperty")&&propertyMayBe(args[1],"trackEvent"))mutated=true;
-        else if(method==="defineProperties"&&objectMayContainProperty(args[1],"trackEvent"))mutated=true;
+        else if(api==="Object"&&method==="assign"&&args.slice(1).some(source=>objectMayContainProperty(source,methodName)))mutated=true;
+        else if((method==="defineProperty"||method==="set"||method==="deleteProperty")&&propertyMayBe(args[1],methodName))mutated=true;
+        else if(method==="defineProperties"&&objectMayContainProperty(args[1],methodName))mutated=true;
       }
     }
     ts.forEachChild(node,visit);
@@ -178,8 +188,10 @@ export function scanInstrumentationEvidence(input:{
   const program=ts.createProgram([...virtualFiles.keys(),shimPath],options,host);
   const checker=program.getTypeChecker();
   let eventLiteralFound=false;
-  let sdkMethodMutated=false,globalSdkReplaced=false;
+  let sdkMethodMutated=false,experimentFeatureMethodMutated=false,globalSdkReplaced=false;
+  let unresolvedExperimentFeatureCall=false;
   const matches:InstrumentationSourceMatch[]=[];
+  const experimentFeatureMatches:ExperimentFeatureSourceMatch[]=[];
 
   for(const [virtualName,entry] of virtualFiles){
     const sourceFile=program.getSourceFile(virtualName);
@@ -415,7 +427,8 @@ export function scanInstrumentationEvidence(input:{
       return undefined;
     };
 
-    if(hasTrackEventMutation(sourceFile,node=>!!sdkOfClient(node,new Set<ts.Symbol>(),true),reflectionMethod))sdkMethodMutated=true;
+    if(hasSdkMethodMutation(sourceFile,"trackEvent",node=>!!sdkOfClient(node,new Set<ts.Symbol>(),true),reflectionMethod))sdkMethodMutated=true;
+    if(hasSdkMethodMutation(sourceFile,"getExperimentFlag",node=>!!sdkOfClient(node,new Set<ts.Symbol>(),true),reflectionMethod))experimentFeatureMethodMutated=true;
     if(hasGlobalSdkReplacement(sourceFile,isGlobalObjectAlias,reflectionMethod))globalSdkReplaced=true;
 
     const visit=(node:ts.Node):void=>{
@@ -430,6 +443,19 @@ export function scanInstrumentationEvidence(input:{
           matches.push({file:entry.path,line,api:"trackEvent",sdk,receiver:receiver.getText(sourceFile)});
         }
       }
+      if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&node.expression.name.text==="getExperimentFlag"&&node.arguments.length>0){
+        const receiver=node.expression.expression;
+        const sdk=sdkOfClient(receiver);
+        if(sdk){
+          const featureName=literalValueOf(node.arguments[0]!);
+          if(!featureName||!/^[a-z][a-z0-9_]*$/.test(featureName)){
+            unresolvedExperimentFeatureCall=true;
+          }else{
+            const line=sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line+1;
+            experimentFeatureMatches.push({file:entry.path,line,api:"getExperimentFlag",sdk,receiver:receiver.getText(sourceFile),featureName});
+          }
+        }
+      }
       ts.forEachChild(node,visit);
     };
     visit(sourceFile);
@@ -438,6 +464,7 @@ export function scanInstrumentationEvidence(input:{
   // Conservatively invalidate all positive evidence if any inspected file mutates
   // a trackEvent property; this also protects against cross-file import aliases.
   if(sdkMethodMutated||globalSdkReplaced)matches.length=0;
+  if(experimentFeatureMethodMutated||globalSdkReplaced||unresolvedExperimentFeatureCall)experimentFeatureMatches.length=0;
   const failed=[...failedFiles].sort();
   const complete=failed.length===0&&virtualFiles.size>0;
   const status:InstrumentationSourceEvidence["status"]=!complete?"incomplete":matches.length?"flagsmith_sdk_call_found":eventLiteralFound?"event_literal_only":"not_found";
@@ -450,5 +477,5 @@ export function scanInstrumentationEvidence(input:{
         :status==="not_found"
           ?"No exact event-name literal or supported Flagsmith SDK trackEvent call was found in the parsed JavaScript/TypeScript source."
           :"The instrumentation scan is incomplete ("+failed.length+" unsupported, unreadable, syntactically invalid or semantically invalid source file(s)). No source verification can be claimed.";
-  return{status,eventName,sourceSha:input.sourceSha,scannedFiles:virtualFiles.size,failedFiles:failed,eventLiteralFound,trackingCallFound:matches.length>0,matches,note};
+  return{status,eventName,sourceSha:input.sourceSha,scannedFiles:virtualFiles.size,failedFiles:failed,eventLiteralFound,trackingCallFound:matches.length>0,matches,experimentFeatureMatches,note};
 }

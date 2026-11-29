@@ -24,6 +24,32 @@ test("accepts documented browser global",()=>{
  const r=scan('window.flagsmith.trackEvent("CheckoutStarted");');
  assert.equal(r.status,"flagsmith_sdk_call_found");assert.equal(r.matches[0]?.sdk,"window.flagsmith");
 });
+test("extracts the exact experiment feature key through a const alias",()=>{
+ const r=scan('const FEATURE_NAME="fp_pr_review_signup_cta"; window.flagsmith.getExperimentFlag(FEATURE_NAME);');
+ assert.deepEqual(r.experimentFeatureMatches?.map(match=>match.featureName),["fp_pr_review_signup_cta"]);
+ assert.equal(r.experimentFeatureMatches?.[0]?.api,"getExperimentFlag");
+ assert.equal(r.experimentFeatureMatches?.[0]?.sdk,"window.flagsmith");
+});
+test("extracts an exact string-literal experiment feature key",()=>{
+ const r=scan('window.flagsmith.getExperimentFlag("fp_checkout_cta_copy");');
+ assert.deepEqual(r.experimentFeatureMatches?.map(match=>match.featureName),["fp_checkout_cta_copy"]);
+});
+test("rejects a dynamic experiment feature key",()=>{
+ const r=scan('declare const featureName:string; window.flagsmith.getExperimentFlag(featureName);');
+ assert.deepEqual(r.experimentFeatureMatches,[]);
+});
+test("rejects an unrelated object's getExperimentFlag method",()=>{
+ const r=scan('const fake={getExperimentFlag:()=> "fp_fake"}; fake.getExperimentFlag("fp_fake");');
+ assert.deepEqual(r.experimentFeatureMatches,[]);
+});
+test("rejects a mutated Flagsmith getExperimentFlag method",()=>{
+ const r=scan('declare const fake:any; window.flagsmith.getExperimentFlag=fake; window.flagsmith.getExperimentFlag("fp_checkout_cta_copy");');
+ assert.deepEqual(r.experimentFeatureMatches,[]);
+});
+test("rejects a computed or unresolved feature key instead of guessing",()=>{
+ const r=scan('const FEATURE_NAME=window.location.hash.slice(1); window.flagsmith.getExperimentFlag(FEATURE_NAME);');
+ assert.deepEqual(r.experimentFeatureMatches,[]);
+});
 test("accepts the intrinsic globalThis Flagsmith SDK client",()=>{
  const r=scan('globalThis.flagsmith.trackEvent("CheckoutStarted");');
  assert.equal(r.status,"flagsmith_sdk_call_found");assert.equal(r.trackingCallFound,true);
