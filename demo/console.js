@@ -205,6 +205,10 @@ async function handleEmbeddedWarehouseVerification(event){
    throw new Error("The latest provisioning artifact is incomplete. No warehouse workflow was submitted.");
   if(data.experimentId!==experimentId)
    throw new Error("The embedded demo is checking experiment #"+data.experimentId+", but the latest verified provisioning artifact is experiment #"+experimentId+". Refresh the demo before checking delivery.");
+  if(data.featureName!==result.feature.name)
+   throw new Error("The embedded demo is checking feature \""+String(data.featureName||"")+"\" but the latest verified provisioning artifact requires \""+result.feature.name+"\". Refresh the demo before checking delivery.");
+  if(data.eventName!==result.metric.eventName)
+   throw new Error("The embedded demo is using event \""+String(data.eventName||"")+"\" but the latest verified metric requires the exact event \""+result.metric.eventName+"\". Refresh the demo before checking delivery.");
   if(data.variant==="control"&&data.variationValue!=="control"&&data.variationValue!==proposal.controlLabel)
    throw new Error("The SDK-returned control value does not match the latest provisioning artifact.");
   if(data.variant==="treatment"&&data.variationValue!==result.treatment.value)
