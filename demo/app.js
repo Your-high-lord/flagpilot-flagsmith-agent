@@ -68,32 +68,38 @@
   else if(sdkEnvironmentKey!==config.environmentKey)throw new Error("Already connected to a different environment. Refresh before switching.");
   await window.flagsmith.identify(identity);
   const flag=window.flagsmith.getExperimentFlag(config.featureName);
-  if(!flag||!flag.enabled)throw new Error(`Flag '${config.featureName}' was not returned as enabled. Check environment key, feature and experiment status.`);
+  if(!flag)throw new Error(`Flagsmith did not return feature '${config.featureName}'. Check that the Development client-side Environment Key belongs to the provisioned project and that the exact feature exists in this environment.`);
   const value=String(flag.value??"");if(!value)throw new Error("Flagsmith returned an empty variation; no fallback was fabricated.");
   const label=value==="control"?config.controlLabel:value;
   $("conversion-button").textContent=label;
   const candidate=flag.experiment;
   const experiment=candidate&&typeof candidate==="object"&&typeof candidate.id==="number"&&Number.isSafeInteger(candidate.id)&&candidate.id>0&&typeof candidate.name==="string"&&candidate.name.trim().length>0?candidate:null;
-  enrolled=experiment?.inExperiment===true;
+  const featureEnabled=flag.enabled===true;
+  enrolled=featureEnabled&&experiment?.inExperiment===true;
   const hasExperiment=!!experiment;
   // If durable deduplication state cannot be read, connection fails closed.
   conversionAttempted=enrolled?await hasConversionAttempt(identity):false;
   text("result-value",value);
-  text("result-exposure",enrolled
-    ?`Enrolled · ${experiment.name} (#${experiment.id})`
-    :hasExperiment
-      ?`Not enrolled · ${experiment.name} (#${experiment.id})`
-      :"No experiment metadata returned");
-  text("connection-badge",enrolled?"ENROLLED":hasExperiment?"CONNECTED · NOT ENROLLED":"NO ACTIVE EXPERIMENT");
-  $("connection-badge").className=enrolled?"status status-ready":"status status-off";$("identity-badge").className="status status-ready";
-  connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!hasExperiment;
-  text("conversion-status",enrolled
-    ?conversionAttempted
-      ?`A conversion attempt for ${identity} is already recorded. Generate a new synthetic visitor before testing another conversion.`
-      :`Loaded '${label}' and confirmed enrolment in ${experiment.name} (#${experiment.id}).`
-    :hasExperiment
-      ?`Flagsmith returned experiment ${experiment.name} (#${experiment.id}), but this visitor is not enrolled. Confirm the experiment is running in this Development environment and check its rollout/audience before generating another visitor. No conversion can be sent until enrolment is confirmed.`
-      :`The feature connection succeeded and '${label}' was loaded, but Flagsmith returned no experiment metadata. The experiment may still be a draft/not running or may not be linked to this feature in this environment. Verify the experiment is running before generating visitors. No exposure or conversion was recorded.`);
+  text("result-exposure",!featureEnabled
+    ?"Feature disabled · no exposure"
+    :enrolled
+      ?`Enrolled · ${experiment.name} (#${experiment.id})`
+      :hasExperiment
+        ?`Not enrolled · ${experiment.name} (#${experiment.id})`
+        :"No experiment metadata returned");
+  text("connection-badge",!featureEnabled?"CONNECTED · FLAG DISABLED":enrolled?"ENROLLED":hasExperiment?"CONNECTED · NOT ENROLLED":"NO ACTIVE EXPERIMENT");
+  $("connection-badge").className=!featureEnabled||enrolled?"status status-ready":"status status-off";$("identity-badge").className="status status-ready";
+  connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!featureEnabled||!hasExperiment;
+  if(!featureEnabled)text("result-event","Blocked · waiting for experiment start");
+  text("conversion-status",!featureEnabled
+    ?`The Development SDK returned feature '${config.featureName}' with value '${value}' and enabled=false. This is the expected pre-start state for a newly created draft whose feature is disabled by default. The SDK connection and feature lookup succeeded, but no exposure or conversion was recorded. Do not enable the feature manually. After the protected start approval, reconnect and check enrolment before sending a synthetic conversion.`
+    :enrolled
+      ?conversionAttempted
+        ?`A conversion attempt for ${identity} is already recorded. Generate a new synthetic visitor before testing another conversion.`
+        :`Loaded '${label}' and confirmed enrolment in ${experiment.name} (#${experiment.id}).`
+      :hasExperiment
+        ?`Flagsmith returned experiment ${experiment.name} (#${experiment.id}), but this visitor is not enrolled. Confirm the experiment is running in this Development environment and check its rollout/audience before generating another visitor. No conversion can be sent until enrolment is confirmed.`
+        :`The feature connection succeeded and '${label}' was loaded, but Flagsmith returned no experiment metadata. The experiment may still be a draft/not running or may not be linked to this feature in this environment. Verify the experiment is running before generating visitors. No exposure or conversion was recorded.`);
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
   scheduleExperimentRefresh();
  }

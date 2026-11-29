@@ -485,6 +485,54 @@ test("surfaces Flagsmith SDK onError diagnostics in the connection panel",async(
   assert.equal(await page.locator("#connection-badge").innerText(),"ERROR");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+test("reports a disabled draft feature as a successful SDK lookup without enabling conversion",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   window.__flagpilotSdkCalls=[];
+   window.flagsmith={
+    async init(options){window.__flagpilotSdkCalls.push(["init",options.enableEvents]);},
+    async identify(identity){window.__flagpilotSdkCalls.push(["identify",identity]);},
+    getExperimentFlag(name){window.__flagpilotSdkCalls.push(["getExperimentFlag",name]);return{enabled:false,value:"control"};},
+    trackEvent(name){window.__flagpilotSdkCalls.push(["trackEvent",name]);},
+    async flushEvents(){window.__flagpilotSdkCalls.push(["flushEvents"]);}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  await page.locator("#environment-key").fill("public-development-sdk-key");
+  await page.locator("#connect-form button[type=submit]").click();
+  await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+  assert.equal(await page.locator("#result-feature").innerText(),"fp_checkout");
+  assert.equal(await page.locator("#result-value").innerText(),"control");
+  assert.equal(await page.locator("#result-exposure").innerText(),"Feature disabled · no exposure");
+  assert.equal(await page.locator("#result-event").innerText(),"Blocked · waiting for experiment start");
+  assert.match(await page.locator("#conversion-status").innerText(),/expected pre-start state/);
+  assert.match(await page.locator("#conversion-status").innerText(),/no exposure or conversion was recorded/);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+  assert.equal(await page.locator("#new-visitor").isDisabled(),true);
+  await page.locator("#conversion-button").evaluate(button=>button.dispatchEvent(new MouseEvent("click",{bubbles:true})));
+  const calls=await page.evaluate(()=>window.__flagpilotSdkCalls);
+  assert.ok(calls.some(call=>call[0]==="getExperimentFlag"&&call[1]==="fp_checkout"));
+  assert.equal(calls.filter(call=>call[0]==="trackEvent").length,0);
+  assert.equal(calls.filter(call=>call[0]==="flushEvents").length,0);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+test("keeps a missing feature distinct from an existing but disabled draft feature",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{window.flagsmith={async init(){},async identify(){},getExperimentFlag(){return null;}};});
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  await page.locator("#environment-key").fill("public-development-sdk-key");
+  await page.locator("#connect-form button[type=submit]").click();
+  await page.getByText(/Flagsmith did not return feature 'fp_checkout'/).waitFor();
+  assert.equal(await page.locator("#connection-badge").innerText(),"ERROR");
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
 test("distinguishes an enabled feature with no active experiment metadata from an unenrolled identity",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
