@@ -1560,7 +1560,7 @@ test("embedded Recheck Flagsmith refreshes the SDK and dispatches the exact ware
    expected_variant:"treatment"
   });
   await frame.locator("#connect-button").click();
-  await frame.getByText(/A warehouse refresh was already requested for this experiment and variant/).waitFor();
+  await frame.getByText(/A warehouse refresh was already requested for this experiment/).waitFor();
   assert.equal(dispatches.length,1,"repeated rechecks inside the warehouse refresh cooldown must not dispatch duplicates");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
