@@ -166,8 +166,9 @@ async function updateCreationTimeline(runs){
   ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Proposal validated & published","Human approval to create","Flagsmith resources created","Verify resources"][i],"Confirmed by successful provisioning Run #"+latestPlan.run_number+".","Complete"));
  }
 }
-function warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,variant){
- return "flagpilot-warehouse-verification:"+[provisionRunId,experimentId,startRunId,variant].join(":");
+function warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId){
+ // Flagsmith throttles result refreshes per experiment, regardless of selected variant.
+ return "flagpilot-warehouse-verification:"+[provisionRunId,experimentId,startRunId].join(":");
 }
 async function handleEmbeddedWarehouseVerification(event){
  const frame=$("live-demo-frame");
@@ -230,7 +231,12 @@ async function handleEmbeddedWarehouseVerification(event){
    startMonitoring();
    return;
   }
-  const cooldownKey=warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,expectedVariant);
+  if(existing&&Number.isFinite(Date.parse(existing.created_at))&&Date.now()-Date.parse(existing.created_at)<5*60*1000){
+   const remaining=Math.ceil((5*60*1000-(Date.now()-Date.parse(existing.created_at)))/1000);
+   respond("pending","A warehouse refresh was already completed for this experiment less than five minutes ago. Flagsmith limits refreshes per experiment across both variants; wait about "+remaining+" seconds before checking another variant.");
+   return;
+  }
+  const cooldownKey=warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId);
   const lastRequestedAt=Number(sessionStorage.getItem(cooldownKey)||0);
   if(lastRequestedAt&&Date.now()-lastRequestedAt<5*60*1000){
    const remaining=Math.ceil((5*60*1000-(Date.now()-lastRequestedAt))/1000);
@@ -524,7 +530,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
   if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
   await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId,expected_variant:expectedVariant}})});
   const requestedAt=Date.now();
-  sessionStorage.setItem(warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,expectedVariant),String(requestedAt));
+  sessionStorage.setItem(warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId),String(requestedAt));
   lastEventVerificationRequest={provisionRunId,experimentId,startRunId,expectedVariant,requestedAt};
   notice.textContent="The "+(expectedVariant==="any"?"overall":expectedVariant)+" conversion verification was submitted. FlagPilot will check fresh warehouse results and require a post-exposure conversion in the selected variant.";
   button.textContent="Verification submitted";
