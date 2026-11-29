@@ -244,7 +244,7 @@ async function handleEmbeddedWarehouseVerification(event){
   const lastRequestedAt=Number(sessionStorage.getItem(cooldownKey)||0);
   if(lastRequestedAt&&Date.now()-lastRequestedAt<5*60*1000){
    const remaining=Math.ceil((5*60*1000-(Date.now()-lastRequestedAt))/1000);
-   respond("pending","A warehouse refresh was already requested for this experiment and variant. Flagsmith enforces a refresh cooldown; wait about "+remaining+" seconds before requesting another check.");
+   respond("pending","A warehouse refresh was already requested for this experiment. Flagsmith enforces a five-minute cooldown across control and treatment; wait about "+remaining+" seconds before requesting another check.");
    return;
   }
   await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{
