@@ -106,19 +106,19 @@
   connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!featureEnabled||!hasExperiment;
   if(!featureEnabled)text("result-event","Blocked · waiting for experiment start");
   text("conversion-status",!featureEnabled
-    ?`The Development SDK returned feature '${config.featureName}' with value '${value}' and enabled=false. This is the expected pre-start state for a newly created draft whose feature is disabled by default. The SDK connection and feature lookup succeeded, but no exposure or conversion was recorded. Do not enable the feature manually. After the protected start approval, reconnect and check enrolment before sending a synthetic conversion.`
+    ?`Draft is disabled; expected pre-start state; no exposure or conversion was recorded. Reconnect after protected start approval to verify enrolment.`
     :enrolled
       ?conversionAttempted
         ?`A conversion attempt for ${identity} is already recorded. Generate a new synthetic visitor before testing another conversion.`
         :`Loaded '${label}' and confirmed enrolment in ${experiment.name} (#${experiment.id}).`
       :hasExperiment
-        ?`Flagsmith returned experiment ${experiment.name} (#${experiment.id}), but this visitor is not enrolled. Confirm the experiment is running in this Development environment and check its rollout/audience before generating another visitor. No conversion can be sent until enrolment is confirmed.`
-        :`The feature connection succeeded and '${label}' was loaded, but Flagsmith returned no experiment metadata. The experiment may still be a draft/not running or may not be linked to this feature in this environment. Verify the experiment is running before generating visitors. No exposure or conversion was recorded.`);
+        ?`Experiment returned, but this visitor is not enrolled. Confirm the experiment is running in Development and that its audience includes this identity. No conversion was sent.`
+        :`Feature loaded, but Flagsmith returned no experiment metadata. It may still be a draft/not running or not linked to this feature. No exposure or conversion was recorded.`);
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
   scheduleExperimentRefresh();
   connectionSucceeded=true;
   connectionMessage(!featureEnabled
-   ?"Connected successfully. The feature exists but is disabled because the experiment is still a draft. No exposure or conversion can be recorded before the protected start approval."
+   ?"Connected successfully. The feature exists but is disabled because the experiment is still a draft. No exposure or conversion before protected start approval."
    :enrolled
      ?`Connected and enrolled in ${experiment.name} (#${experiment.id}). You can run one synthetic conversion for this visitor.`
      :hasExperiment
