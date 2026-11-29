@@ -1704,9 +1704,7 @@ test("embedded Recheck fails closed when the latest provisioning artifact cannot
   await page.route("https://api.github.com/**",async route=>{
    const request=route.request(),path=new URL(request.url()).pathname;
    if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"&&request.method()==="GET"){
-    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
-     {id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-45912345678 · experiment-596",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z"}
-    ]})});
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[]})});
     return;
    }
    if(path.endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&request.method()==="POST"){
