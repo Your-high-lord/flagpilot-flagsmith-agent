@@ -1640,12 +1640,13 @@ test("embedded Recheck Flagsmith does not dispatch warehouse verification after 
   await frame.getByText("ENROLLED",{exact:true}).waitFor();
   await frame.locator("#conversion-button").click();
   await frame.getByText(/Delivery uncertain · do not retry/).waitFor();
+  const flagsBeforeRecheck=await frame.locator("body").evaluate(()=>window.__sdk.getFlags);
   await frame.locator("#connect-button").click();
   await frame.getByText(/no confirmed SDK flush.*automatic warehouse verification is blocked/i).waitFor();
   assert.equal(await frame.locator("#result-event").innerText(),"Delivery uncertain · do not retry");
   assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.track),1);
   assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.flush),1);
-  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.getFlags),1);
+  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.getFlags),flagsBeforeRecheck+1,"Recheck must make exactly one additional SDK refresh even when the prior flush was uncertain");
   assert.equal(dispatches.length,0,"an uncertain SDK flush must never be presented as a verified warehouse-ingestion request");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
