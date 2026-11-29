@@ -477,7 +477,7 @@ test("SDK connect button shows busy, success and recheck states for a disabled d
   await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector("#connect-form button[type=submit]")?.textContent==="Recheck Flagsmith");
   assert.equal(await button.isDisabled(),false);
-  assert.match(await page.locator("#connection-feedback").innerText(),/feature exists but is disabled because the experiment is still a draft/);
+  assert.match(await page.locator("#connection-feedback").innerText(),/feature is disabled and no active experiment metadata was returned/);
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
   assert.equal(await page.locator("#new-visitor").isDisabled(),true);
   await button.scrollIntoViewIfNeeded();
@@ -730,7 +730,7 @@ test("controlled store demo never sends a conversion for an identity outside the
   await page.locator("#connection-badge").waitFor();
   assert.equal(await page.locator("#connection-badge").innerText(),"CONNECTED · NOT ENROLLED");
   assert.match(await page.locator("#result-exposure").innerText(),/Not enrolled · FlagPilot signup button test \(#596\)/);
-  assert.match(await page.locator("#conversion-status").innerText(),/Confirm the experiment is running/);
+  assert.match(await page.locator("#conversion-status").innerText(),/Generate a new demo visitor/);
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
   assert.deepEqual(await page.evaluate(()=>window.__flagpilotSdkCalls),[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -839,8 +839,8 @@ test("reports a disabled draft feature as a successful SDK lookup without enabli
   assert.equal(await page.locator("#result-feature").innerText(),"fp_checkout");
   assert.equal(await page.locator("#result-value").innerText(),"control");
   assert.equal(await page.locator("#result-exposure").innerText(),"Feature disabled · no exposure");
-  assert.equal(await page.locator("#result-event").innerText(),"Blocked · waiting for experiment start");
-  assert.match(await page.locator("#conversion-status").innerText(),/expected pre-start state/);
+  assert.equal(await page.locator("#result-event").innerText(),"Blocked · feature disabled; no conversion sent");
+  assert.match(await page.locator("#conversion-status").innerText(),/provided no active experiment assignment/);
   assert.match(await page.locator("#conversion-status").innerText(),/no exposure or conversion was recorded/);
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
   assert.equal(await page.locator("#new-visitor").isDisabled(),true);
@@ -881,7 +881,7 @@ test("distinguishes an enabled feature with no active experiment metadata from a
   await page.locator("#connection-badge").waitFor();
   assert.equal(await page.locator("#connection-badge").innerText(),"NO ACTIVE EXPERIMENT");
   assert.equal(await page.locator("#result-exposure").innerText(),"No experiment metadata returned");
-  assert.match(await page.locator("#conversion-status").innerText(),/may still be a draft\/not running/);
+  assert.match(await page.locator("#conversion-status").innerText(),/may not be running in this environment/);
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
   assert.equal(await page.locator("#new-visitor").isDisabled(),true,"new visitor cannot fix a missing or draft experiment");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -1579,9 +1579,9 @@ test("embedded Recheck Flagsmith never starts warehouse verification for a draft
   const frame=page.frameLocator("#live-demo-frame");
   await frame.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
   await frame.locator("#connect-button").click();
-  await frame.getByText("Connected successfully; feature exists but is disabled because the experiment is still a draft.").waitFor();
+  await frame.getByText("Connected successfully; feature is disabled and no active experiment metadata was returned.").waitFor();
   assert.equal(await frame.locator("#conversion-button").isDisabled(),true);
-  assert.equal(await frame.locator("#result-event").innerText(),"Blocked · waiting for experiment start");
+  assert.equal(await frame.locator("#result-event").innerText(),"Blocked · feature disabled; no conversion sent");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -1739,5 +1739,73 @@ test("embedded Recheck fails closed when the latest provisioning artifact cannot
   await page.locator("#start-form").evaluate(form=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
   assert.equal(startDispatches.length,0,"a stale provisioning artifact must never authorize an experiment-start workflow");
   assert.equal(await frame.locator("#result-event").innerText(),"SDK flush completed","a failed metadata refresh must not rewrite the confirmed SDK flush state");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("a disabled identity outside a running experiment rollout can generate a new visitor and become enrolled",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({
+    environmentKey:"public-development-sdk-key",featureName:"fp_checkout",
+    controlLabel:"Start free trial",eventName:"checkout_completed"
+   }));
+   window.__identities=[];
+   window.__conversionEvents=[];
+   window.flagsmith={
+    async init(){},
+    async identify(identity){window.__identities.push(identity);},
+    async getFlags(){},
+    getExperimentFlag(){
+     const isEnrolled=window.__identities.length>1;
+     return isEnrolled
+      ?{enabled:true,value:"control",experiment:{id:1830,name:"FlagPilot signup experiment",inExperiment:true}}
+      :{enabled:false,value:"control",experiment:{id:1830,name:"FlagPilot signup experiment",inExperiment:false}};
+    },
+    trackEvent(name){window.__conversionEvents.push(name);},
+    async flushEvents(){}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  await page.getByText("CONNECTED · NOT ENROLLED",{exact:true}).waitFor();
+  assert.equal(await page.locator("#result-feature").innerText(),"fp_checkout");
+  assert.equal(await page.locator("#result-value").innerText(),"control");
+  assert.equal(await page.locator("#result-exposure").innerText(),"Not enrolled · FlagPilot signup experiment (#1830)");
+  assert.equal(await page.locator("#result-event").innerText(),"Not enrolled · no conversion sent");
+  assert.match(await page.locator("#conversion-status").innerText(),/outside the FlagPilot signup experiment.*Generate a new demo visitor/);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+  assert.equal(await page.locator("#new-visitor").isDisabled(),false,"a running experiment with an out-of-cohort identity must permit a fresh synthetic visitor");
+  const previousIdentity=await page.locator("#identity-value").innerText();
+  await page.locator("#new-visitor").click();
+  await page.getByText("ENROLLED",{exact:true}).waitFor();
+  assert.notEqual(await page.locator("#identity-value").innerText(),previousIdentity,"the new visitor must use a different stable Flagsmith identity");
+  assert.equal(await page.locator("#conversion-button").isDisabled(),false,"the newly assigned cohort identity may perform its one synthetic conversion");
+  assert.equal(await page.locator("#conversion-button").innerText(),"Start free trial");
+  assert.deepEqual(await page.evaluate(()=>window.__conversionEvents),[],"enrolment alone must not generate a conversion");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("an enrolled experiment identity with a disabled feature is shown as a configuration inconsistency",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   window.flagsmith={
+    async init(){},async identify(){},
+    getExperimentFlag(){return{enabled:false,value:"control",experiment:{id:1830,name:"FlagPilot signup experiment",inExperiment:true}};},
+    trackEvent(){throw new Error("Disabled feature must not record conversion events.");},
+    async flushEvents(){throw new Error("Disabled feature must not flush conversions.");}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(new URL("store.html",url).href);
+  await page.getByText("CONNECTED · CONFIGURATION ERROR",{exact:true}).waitFor();
+  assert.match(await page.locator("#result-exposure").innerText(),/reports enrolment, but feature is disabled/);
+  assert.match(await page.locator("#connection-feedback").innerText(),/inExperiment=true but enabled=false/);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+  assert.equal(await page.locator("#new-visitor").isDisabled(),true,"do not generate more identities when the service reports an enrolled-but-disabled inconsistency");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
