@@ -52,25 +52,28 @@ async function loadReport(){
    box.textContent=mustHide?"A new PR review was submitted. The previous report is hidden until the fresh report for the selected PR is published.":"No published review report is available. Submit a PR review and refresh after the workflow completes.";
   }
  }}async function loadProvisioning(){
- const box=$("latest-provisioning");
- try{
-  const response=await fetch("data/latest-provisioning.json?ts="+Date.now(),{cache:"no-store"});
-  if(!response.ok)throw Error("No provisioning result.");
-  const data=await response.json(),a=data.artifact||{},result=a.result||{},exp=result.experiment||{},feature=result.feature||{},metric=result.metric||{},runId=Number(data.run&&data.run.id),signature=JSON.stringify(data);if(signature===lastProvisioningSignature)return;lastProvisioningSignature=signature;
-  if(!Number.isSafeInteger(runId)||runId<=0||!Number.isSafeInteger(Number(exp.id))||!Number.isSafeInteger(Number(a.target&&a.target.projectId)))throw Error("Provisioning result incomplete.");
-  const previousRun=latestProvisioning?.run?.id;latestProvisioning=data;if(previousRun&&Number(previousRun)!==runId){$("demo-verified").checked=false;}$("provision-run-id").value=String(runId);$("start-experiment-id").value=String(exp.id);
-  $("start-form").querySelector("button[type=submit]").disabled=false;
-  box.innerHTML="<b>Latest verified provisioning result</b><p>"+esc(exp.name)+" · Experiment #"+esc(exp.id)+" · "+esc(exp.status||"created")+"</p><p>Feature: <code>"+esc(feature.name||"")+"</code></p><p>Metric: <code>"+esc(metric.eventName||"")+"</code></p><p>Provisioning run #"+esc(runId)+" · Project "+esc(a.target.projectId)+"</p><small>Request: "+esc(data.requestId||"legacy")+". Start approval revalidates the original artifact and live Flagsmith configuration.</small>";
-  const resourceLinks=$("latest-resource-links");
-  const safeUrl=value=>typeof value==="string"&&value.startsWith("https://app.flagsmith.com/")?value:null;
-  const featureUrl=safeUrl(feature.url),experimentUrl=safeUrl(exp.url);
-  resourceLinks.hidden=false;
-  resourceLinks.innerHTML="<div class='resource'><b>Feature flag</b><code>#"+esc(result.feature?.id)+"</code><span>"+esc(feature.name||"")+"</span>"+(featureUrl?" <a href='"+esc(featureUrl)+"' target='_blank' rel='noreferrer'>Open in Flagsmith ↗</a>":"")+"</div><div class='resource'><b>Treatment variation</b><code>#"+esc(result.treatment?.id)+"</code><span>"+esc(result.treatment?.value||"")+" · "+esc(result.treatment?.key||"")+"</span></div><div class='resource'><b>Primary metric</b><code>#"+esc(metric.id)+"</code><span>"+esc(metric.name||"")+" · "+esc(metric.eventName||"")+"</span></div><div class='resource'><b>Experiment</b><code>#"+esc(exp.id)+"</code><span>"+esc(exp.name||"")+" · "+esc(exp.status||"")+"</span>"+(experimentUrl?" <a href='"+esc(experimentUrl)+"' target='_blank' rel='noreferrer'>Open in Flagsmith ↗</a>":"")+"</div>";
- }catch(e){
-  if(!latestProvisioning){lastProvisioningSignature="unavailable";$("provision-run-id").value="";$("start-experiment-id").value="";$("start-form").querySelector("button[type=submit]").disabled=true;box.textContent="No current successful provisioning result is available. FlagPilot will populate these details automatically after it creates and verifies a draft. Historical experiment IDs are not selected.";}else{box.textContent="Could not refresh provisioning status; keeping the last verified result. "+e.message;}
+  const box=$("latest-provisioning");
+  try{
+   const response=await fetch("data/latest-provisioning.json?ts="+Date.now(),{cache:"no-store"});
+   if(!response.ok)throw Error("No provisioning result.");
+   const data=await response.json(),a=data.artifact||{},result=a.result||{},exp=result.experiment||{},feature=result.feature||{},metric=result.metric||{},runId=Number(data.run&&data.run.id),signature=JSON.stringify(data);
+   if(!Number.isSafeInteger(runId)||runId<=0||!Number.isSafeInteger(Number(exp.id))||!Number.isSafeInteger(Number(a.target&&a.target.projectId)))throw Error("Provisioning result incomplete.");
+   if(signature===lastProvisioningSignature&&latestProvisioning)return latestProvisioning;
+   const previousRun=latestProvisioning?.run?.id;latestProvisioning=data;lastProvisioningSignature=signature;if(previousRun&&Number(previousRun)!==runId){$("demo-verified").checked=false;}$("provision-run-id").value=String(runId);$("start-experiment-id").value=String(exp.id);
+   $("start-form").querySelector("button[type=submit]").disabled=false;
+   box.innerHTML="<b>Latest verified provisioning result</b><p>"+esc(exp.name)+" · Experiment #"+esc(exp.id)+" · "+esc(exp.status||"created")+"</p><p>Feature: <code>"+esc(feature.name||"")+"</code></p><p>Metric: <code>"+esc(metric.eventName||"")+"</code></p><p>Provisioning run #"+esc(runId)+" · Project "+esc(a.target.projectId)+"</p><small>Request: "+esc(data.requestId||"legacy")+". Start approval revalidates the original artifact and live Flagsmith configuration.</small>";
+   const resourceLinks=$("latest-resource-links");
+   const safeUrl=value=>typeof value==="string"&&value.startsWith("https://app.flagsmith.com/")?value:null;
+   const featureUrl=safeUrl(feature.url),experimentUrl=safeUrl(exp.url);
+   resourceLinks.hidden=false;
+   resourceLinks.innerHTML="<div class='resource'><b>Feature flag</b><code>#"+esc(result.feature?.id)+"</code><span>"+esc(feature.name||"")+"</span>"+(featureUrl?" <a href='"+esc(featureUrl)+"' target='_blank' rel='noreferrer'>Open in Flagsmith ↗</a>":"")+"</div><div class='resource'><b>Treatment variation</b><code>#"+esc(result.treatment?.id)+"</code><span>"+esc(result.treatment?.value||"")+" · "+esc(result.treatment?.key||"")+"</span></div><div class='resource'><b>Primary metric</b><code>#"+esc(metric.id)+"</code><span>"+esc(metric.name||"")+" · "+esc(metric.eventName||"")+"</span></div><div class='resource'><b>Experiment</b><code>#"+esc(exp.id)+"</code><span>"+esc(exp.name||"")+" · "+esc(exp.status||"")+"</span>"+(experimentUrl?" <a href='"+esc(experimentUrl)+"' target='_blank' rel='noreferrer'>Open in Flagsmith ↗</a>":"")+"</div>";
+   return data;
+  }catch(e){
+   if(!latestProvisioning){lastProvisioningSignature="unavailable";$("provision-run-id").value="";$("start-experiment-id").value="";$("start-form").querySelector("button[type=submit]").disabled=true;box.textContent="No current successful provisioning result is available. FlagPilot will populate these details automatically after it creates and verifies a draft. Historical experiment IDs are not selected.";}else{box.textContent="Could not refresh provisioning status; keeping the last verified result for display only. "+e.message;}
+   return null;
+  }
  }
-}
-async function loadProposal(){
+ async function loadProposal(){
  const box=$("latest-proposal");
  try{
   const response=await fetch("data/latest-proposal.json?ts="+Date.now(),{cache:"no-store"});
@@ -192,9 +195,10 @@ async function handleEmbeddedWarehouseVerification(event){
  embeddedVerificationBusy=true;
  try{
   if(!token)throw new Error("Connect GitHub in the FlagPilot dashboard first. No warehouse workflow was submitted.");
-  await loadProvisioning();
-  const artifact=latestProvisioning?.artifact||{},result=artifact.result||{},proposal=artifact.proposal||{};
-  const provisionRunId=String(latestProvisioning?.run?.id||"");
+  const freshProvisioning=await loadProvisioning();
+  if(!freshProvisioning)throw new Error("Could not revalidate the latest published provisioning artifact. No warehouse workflow was submitted; refresh the dashboard and retry after the latest artifact is available.");
+  const artifact=freshProvisioning.artifact||{},result=artifact.result||{},proposal=artifact.proposal||{};
+  const provisionRunId=String(freshProvisioning.run?.id||"");
   const experimentId=Number(result.experiment?.id);
   const featureId=Number(result.feature?.id),metricId=Number(result.metric?.id);
   if(!/^[1-9][0-9]*$/.test(provisionRunId)||!Number.isSafeInteger(experimentId)||experimentId<=0||
