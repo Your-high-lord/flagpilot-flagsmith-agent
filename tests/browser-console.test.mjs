@@ -38,12 +38,22 @@ test("embedded iframe and store content keep their Y positions through the real 
    await page.addInitScript(()=>{
     localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({environmentKey:"test-client-side-environment-key",featureName:"fp_checkout",controlLabel:"Continue",eventName:"checkout_completed"}));
     window.__flagpilotLayoutShifts=[];
+    window.flagsmith={
+     async init(options){
+      const response=await fetch("/__flagpilot_test__/flags",{cache:"no-store",headers:{"X-Environment-Key":options.environmentID}});
+      if(!response.ok)throw new Error("Mock Flagsmith API request failed: "+response.status);
+     },
+     async identify(){},
+     getExperimentFlag(){return{enabled:false,value:"control"};},
+     trackEvent(){throw new Error("A disabled draft must not track an event.");},
+     async flushEvents(){throw new Error("A disabled draft must not flush events.");}
+    };
     if(typeof PerformanceObserver!=="undefined"&&PerformanceObserver.supportedEntryTypes?.includes("layout-shift")){
      window.__flagpilotLayoutObserver=new PerformanceObserver(list=>{for(const entry of list.getEntries())if(!entry.hadRecentInput)window.__flagpilotLayoutShifts.push(entry.value);});
      window.__flagpilotLayoutObserver.observe({type:"layout-shift"});
     }
    });
-   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:`window.flagsmith={async init(options){const response=await fetch("/__flagpilot_test__/flags",{cache:"no-store",headers:{"X-Environment-Key":options.environmentID}});if(!response.ok)throw new Error("Mock Flagsmith API request failed: "+response.status);},async identify(){},getExperimentFlag(){return{enabled:false,value:"control"};},trackEvent(){throw new Error("A disabled draft must not track an event.");},async flushEvents(){throw new Error("A disabled draft must not flush events.");}};`}));
+   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
    let receivedEnvironmentKey=null;
    await page.route("**/__flagpilot_test__/flags",async route=>{receivedEnvironmentKey=route.request().headers()["x-environment-key"]||null;notifyFlagsmithStarted();await flagsmithGate;await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({flags:[]})});});
    await page.goto(url);
