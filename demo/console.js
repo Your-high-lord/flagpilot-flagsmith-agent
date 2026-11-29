@@ -220,7 +220,6 @@ async function handleEmbeddedWarehouseVerification(event){
   const expectedVariant=String(data.variant);
   const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+
    " · start-"+startRunId+" · variant-"+expectedVariant;
-  const runData=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
   const runs=runData.workflow_runs||[];
   const existing=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&
    run.head_branch==="main"&&run.display_title===title)
