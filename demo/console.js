@@ -230,7 +230,8 @@ async function handleEmbeddedWarehouseVerification(event){
    run.head_branch==="main"&&run.display_title===title)
    .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
   if(existing&&existing.status!=="completed"){
-   lastEventVerificationRequest={provisionRunId,experimentId:String(experimentId),startRunId,expectedVariant,requestedAt:Date.now()};
+   const existingCreatedAt=Date.parse(existing.created_at);
+   lastEventVerificationRequest={provisionRunId,experimentId:String(experimentId),startRunId,expectedVariant,requestedAt:Number.isFinite(existingCreatedAt)?existingCreatedAt:Date.now()};
    respond("pending","Warehouse verification is already running in GitHub Actions Run #"+(existing.run_number||existing.id)+". FlagPilot is monitoring its result.");
    startMonitoring();
    return;
