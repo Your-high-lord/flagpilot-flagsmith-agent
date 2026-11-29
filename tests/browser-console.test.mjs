@@ -447,9 +447,17 @@ test("SDK connect button shows busy, success and recheck states for a disabled d
    window.__releaseSdkInit=releaseInit;
    window.__sdkInitStarted=false;
    window.__sdkIdentities=0;
+   window.__sdkFlagsRequests=0;
+   window.__flagpilotRefreshIntervals=0;
+   const nativeSetInterval=window.setInterval.bind(window);
+   window.setInterval=(callback,delay,...args)=>{
+    if(String(callback).includes("refreshIfNeeded"))window.__flagpilotRefreshIntervals++;
+    return nativeSetInterval(callback,delay,...args);
+   };
    window.flagsmith={
     async init(){window.__sdkInitStarted=true;await window.__sdkInitGate;},
     async identify(){window.__sdkIdentities++;},
+    async getFlags(){window.__sdkFlagsRequests++;},
     getExperimentFlag(){return{enabled:false,value:"control"};},
     trackEvent(){throw new Error("A draft must not send conversions.");},
     async flushEvents(){throw new Error("A draft must not flush conversions.");}
@@ -472,10 +480,60 @@ test("SDK connect button shows busy, success and recheck states for a disabled d
   assert.match(await page.locator("#connection-feedback").innerText(),/feature exists but is disabled because the experiment is still a draft/);
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
   assert.equal(await page.locator("#new-visitor").isDisabled(),true);
+  await button.scrollIntoViewIfNeeded();
+  const hitTarget=await button.evaluate(element=>{
+   const rect=element.getBoundingClientRect();
+   const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+   return{receivesPointer:hit===element||element.contains(hit),pointerEvents:getComputedStyle(element).pointerEvents};
+  });
+  assert.equal(hitTarget.receivesPointer,true,"no overlay may cover the Recheck Flagsmith button");
+  assert.equal(hitTarget.pointerEvents,"auto");
   await button.click();
   await page.waitForFunction(()=>document.querySelector("#connect-form button[type=submit]")?.textContent==="Recheck Flagsmith");
-  assert.equal(await page.evaluate(()=>window.__sdkIdentities),2);
+  assert.equal(await page.evaluate(()=>window.__sdkIdentities),1,"rechecking the same identity must not re-identify it");
+  assert.equal(await page.evaluate(()=>window.__sdkFlagsRequests),1,"rechecking must issue exactly one fresh Flagsmith getFlags request");
+  assert.match(await page.locator("#connection-checked-at").innerText(),/^Last checked · /);
+  assert.equal(await page.evaluate(()=>window.__flagpilotRefreshIntervals),0,"the store must not register an idle recheck interval");
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(()=>window.__sdkFlagsRequests),1,"window focus must not trigger another background request");
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+test("Recheck Flagsmith button remains the topmost clickable target on mobile",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:900}});
+  await page.addInitScript(()=>localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({
+   environmentKey:"public-development-sdk-key",
+   featureName:"fp_checkout",
+   controlLabel:"Continue",
+   eventName:"checkout_completed"
+  })));
+  await page.addInitScript(()=>{
+   window.flagsmith={
+    async init(){},
+    async identify(){},
+    async getFlags(){},
+    getExperimentFlag(){return{enabled:false,value:"control"};},
+    trackEvent(){throw new Error("Disabled drafts must not track conversions.");},
+    async flushEvents(){throw new Error("Disabled drafts must not flush conversions.");}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.goto(url.replace(/index\.html$/,"store.html"));
+  await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+  const button=page.locator("#connect-button");
+  await button.scrollIntoViewIfNeeded();
+  const hit=await button.evaluate(element=>{
+   const rect=element.getBoundingClientRect();
+   const top=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+   const style=getComputedStyle(element);
+   return{receivesPointer:top===element||element.contains(top),pointerEvents:style.pointerEvents,display:style.display,visibility:style.visibility,disabled:element.disabled};
+  });
+  assert.deepEqual(hit,{receivesPointer:true,pointerEvents:"auto",display:"block",visibility:"visible",disabled:false});
+  await button.click();
+  await page.getByText("Last checked ·",{exact:false}).waitFor();
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 test("SDK connect button exposes errors and returns to a retryable state",async()=>{
