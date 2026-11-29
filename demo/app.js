@@ -1,15 +1,20 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,resumeRefreshBusy=false,lastResumeRefreshAt=0,experimentRefreshTimer=null,connectionInFlight=false;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,connectionInFlight=false,pendingParentRefresh=false,resumeRefreshBusy=false,lastResumeRefreshAt=0;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
  function connectionMessage(message,state="info"){
-  const node=$("connection-feedback");
-  if(!node)return;
-  node.textContent=message;
+  const node=$("connection-feedback"),messageNode=$("connection-feedback-message");
+  if(!node||!messageNode)return;
+  messageNode.textContent=message;
   node.dataset.state=state;
+ }
+ function connectionTimestamp(label){
+  const node=$("connection-checked-at");
+  if(!node)return;
+  node.textContent=label+" · "+new Date().toLocaleTimeString();
  }
  function openAttemptDb(){
   return new Promise((resolve,reject)=>{
@@ -65,9 +70,11 @@
   if(connectionInFlight)return;
   connectionInFlight=true;
   const connectButton=$("connect-form").querySelector("button[type=submit]");
+  const isRecheck=sdkInitialised&&sdkIdentity===identity;
   connectButton.disabled=true;
-  connectButton.textContent="Connecting to Flagsmith…";
-  connectionMessage("Connecting to the FlagPilot Development environment…","pending");
+  connectButton.setAttribute("aria-busy","true");
+  connectButton.textContent=isRecheck?"Refreshing Flagsmith…":"Connecting to Flagsmith…";
+  connectionMessage(isRecheck?"Refreshing the current visitor's Flagsmith flags…":"Connecting to the FlagPilot Development environment…","pending");
   let connectionSucceeded=false;
   try{
   if(!window.flagsmith)throw new Error("Flagsmith SDK did not load. Refresh and try again.");
@@ -80,7 +87,13 @@
   text("connection-badge","CONNECTING");$("connection-badge").className="status status-off";text("identity-value",identity);text("result-feature",config.featureName);text("result-value","Loading from Flagsmith…");text("result-exposure","Waiting");text("result-event",config.eventName);
   if(!sdkInitialised){await window.flagsmith.init({environmentID:config.environmentKey,enableEvents:true,onError:sdkError=>{const message=sdkError instanceof Error?sdkError.message:String(sdkError);text("connection-error",message);}});sdkInitialised=true;sdkEnvironmentKey=config.environmentKey;}
   else if(sdkEnvironmentKey!==config.environmentKey)throw new Error("Already connected to a different environment. Refresh before switching.");
-  await window.flagsmith.identify(identity);
+  if(sdkIdentity!==identity){
+   await window.flagsmith.identify(identity);
+   sdkIdentity=identity;
+  }else{
+   if(typeof window.flagsmith.getFlags!=="function")throw new Error("The loaded Flagsmith SDK does not expose getFlags(); refresh this page to load the supported SDK version.");
+   await window.flagsmith.getFlags();
+  }
   const flag=window.flagsmith.getExperimentFlag(config.featureName);
   if(!flag)throw new Error(`Flagsmith did not return feature '${config.featureName}'. Check that the Development client-side Environment Key belongs to the provisioned project and that the exact feature exists in this environment.`);
   const value=String(flag.value??"");if(!value)throw new Error("Flagsmith returned an empty variation; no fallback was fabricated.");
@@ -115,22 +128,28 @@
         ?`Experiment returned, but this visitor is not enrolled. Confirm the experiment is running in Development and that its audience includes this identity. No conversion was sent.`
         :`Feature loaded, but Flagsmith returned no experiment metadata. It may still be a draft/not running or not linked to this feature. No exposure or conversion was recorded.`);
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
-  scheduleExperimentRefresh();
   connectionSucceeded=true;
   connectionMessage(!featureEnabled
-   ?"Connected successfully. The feature exists but is disabled because the experiment is still a draft. No exposure or conversion before protected start approval."
+   ?"Connected successfully; feature exists but is disabled because the experiment is still a draft. Approve protected flagsmith-start after verifying the resource details."
    :enrolled
-     ?`Connected and enrolled in ${experiment.name} (#${experiment.id}). You can run one synthetic conversion for this visitor.`
+     ?`Connected and enrolled in ${experiment.name} (#${experiment.id}). One synthetic conversion is available for this visitor.`
      :hasExperiment
-       ?`Connected successfully, but this visitor is not enrolled in ${experiment.name} (#${experiment.id}). No conversion is available for this identity.`
-       :"The feature lookup succeeded, but Flagsmith returned no active experiment metadata. Conversion remains disabled.","success");
+       ?"Flagsmith responded, but this visitor is not enrolled. Check that the experiment is running and includes this identity."
+       :"Feature found, but no active experiment metadata was returned. No conversion was sent.","success");
+  connectionTimestamp("Last checked");
  }catch(error){
   connectionMessage("Connection failed. See the error details below.","error");
+  connectionTimestamp("Last attempt");
   throw error;
  }finally{
   connectionInFlight=false;
   connectButton.disabled=false;
+  connectButton.removeAttribute("aria-busy");
   connectButton.textContent=connectionSucceeded?"Recheck Flagsmith":"Retry connection";
+  if(pendingParentRefresh&&connected&&document.visibilityState==="visible"){
+   pendingParentRefresh=false;
+   window.setTimeout(()=>void refreshAfterParentStart(),0);
+  }
  }
  }
  async function newVisitor(){identity=`fp-demo-${crypto.randomUUID()}`;localStorage.setItem(STORAGE_KEY,identity);conversionAttempted=false;text("identity-value",identity);connected=false;enrolled=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;if(!activeConfig){text("conversion-status","New synthetic visitor created. Connect Flagsmith to evaluate.");return;}try{await connect(activeConfig);}catch(e){text("connection-error",e instanceof Error?e.message:String(e));text("conversion-status","New identity could not be evaluated.");}}
@@ -162,25 +181,33 @@
   }finally{$("new-visitor").disabled=false;}
  });
  $("new-visitor").addEventListener("click",()=>{void newVisitor();});text("identity-value",identity);
- function scheduleExperimentRefresh(){
-  if(experimentRefreshTimer){clearInterval(experimentRefreshTimer);experimentRefreshTimer=null;}
-  if(connected&&!enrolled&&activeConfig){
-   experimentRefreshTimer=setInterval(()=>{if(document.visibilityState==="visible")void refreshIfNeeded();},15000);
+ async function refreshAfterParentStart(){
+  if(document.visibilityState==="hidden"||!activeConfig||!connected||connectionInFlight){
+   pendingParentRefresh=true;
+   return;
   }
+  pendingParentRefresh=false;
+  try{await connect(activeConfig);}
+  catch(error){text("connection-error",error instanceof Error?error.message:String(error));}
  }
- async function refreshIfNeeded(){
-  if(document.visibilityState==="hidden"||!activeConfig||!connected||enrolled||resumeRefreshBusy)return;
-  const now=Date.now();if(now-lastResumeRefreshAt<5000)return;
-  lastResumeRefreshAt=now;resumeRefreshBusy=true;
+ async function refreshAfterVisibilityResume(){
+  if(document.visibilityState==="hidden"||!activeConfig||!connected||enrolled||connectionInFlight||resumeRefreshBusy)return;
+  const now=Date.now();
+  if(now-lastResumeRefreshAt<5000)return;
+  lastResumeRefreshAt=now;
+  resumeRefreshBusy=true;
   try{await connect(activeConfig);}
   catch(error){text("connection-error",error instanceof Error?error.message:String(error));}
   finally{resumeRefreshBusy=false;}
  }
- document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void refreshIfNeeded();});
- window.addEventListener("focus",()=>{void refreshIfNeeded();});
+ document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible")return;
+  if(pendingParentRefresh)void refreshAfterParentStart();
+  else void refreshAfterVisibilityResume();
+ });
  window.addEventListener("message",event=>{
   if(event.origin!==window.location.origin||event.source!==window.parent||event.data?.type!=="flagpilot-refresh-demo")return;
-  void refreshIfNeeded();
+  void refreshAfterParentStart();
  });
  async function restoreLatestDemoConfig(){
   let saved=null;
