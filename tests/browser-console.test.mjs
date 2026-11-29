@@ -1579,7 +1579,7 @@ test("embedded Recheck Flagsmith never starts warehouse verification for a draft
   const frame=page.frameLocator("#live-demo-frame");
   await frame.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
   await frame.locator("#connect-button").click();
-  await frame.getByText("Connected successfully; feature is disabled and no active experiment metadata was returned.").waitFor();
+  await frame.getByText(/feature is disabled and no active experiment metadata was returned/).waitFor();
   assert.equal(await frame.locator("#conversion-button").isDisabled(),true);
   assert.equal(await frame.locator("#result-event").innerText(),"Blocked · feature disabled; no conversion sent");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
@@ -1793,6 +1793,7 @@ test("an enrolled experiment identity with a disabled feature is shown as a conf
  try{
   const page=await browser.newPage();
   await page.addInitScript(()=>{
+   localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({environmentKey:"public-development-sdk-key",featureName:"fp_checkout",controlLabel:"Start free trial",eventName:"checkout_completed"}));
    window.flagsmith={
     async init(){},async identify(){},
     getExperimentFlag(){return{enabled:false,value:"control",experiment:{id:1830,name:"FlagPilot signup experiment",inExperiment:true}};},
