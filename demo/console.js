@@ -1,4 +1,4 @@
-(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null,latestStartRuns=[],lastEventVerificationRequest=null,embeddedVerificationBusy=false;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
+(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,provisioningFresh=false,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null,latestStartRuns=[],lastEventVerificationRequest=null,embeddedVerificationBusy=false;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
  const pr=report?.pullRequest,review=report?.review,metric=review?.metric,plan=review?.instrumentationPlan,evidence=report?.instrumentationEvidence;
  const reasons=[];
  if(pr?.truncated!==false||!Array.isArray(pr?.changedFiles)||pr.reportedChangedFileCount!==pr.changedFiles.length||!(/^[0-9a-f]{40}$/i.test(pr.headSha||""))||!(/^[0-9a-f]{40}$/i.test(pr.baseSha||"")))reasons.push("the PR review is incomplete or missing immutable commit evidence");
@@ -53,13 +53,15 @@ async function loadReport(){
   }
  }}async function loadProvisioning(){
   const box=$("latest-provisioning");
+  provisioningFresh=false;
+  $("start-form").querySelector("button[type=submit]").disabled=true;
   try{
    const response=await fetch("data/latest-provisioning.json?ts="+Date.now(),{cache:"no-store"});
    if(!response.ok)throw Error("No provisioning result.");
    const data=await response.json(),a=data.artifact||{},result=a.result||{},exp=result.experiment||{},feature=result.feature||{},metric=result.metric||{},runId=Number(data.run&&data.run.id),signature=JSON.stringify(data);
    if(!Number.isSafeInteger(runId)||runId<=0||!Number.isSafeInteger(Number(exp.id))||!Number.isSafeInteger(Number(a.target&&a.target.projectId)))throw Error("Provisioning result incomplete.");
-   if(signature===lastProvisioningSignature&&latestProvisioning)return latestProvisioning;
-   const previousRun=latestProvisioning?.run?.id;latestProvisioning=data;lastProvisioningSignature=signature;if(previousRun&&Number(previousRun)!==runId){$("demo-verified").checked=false;}$("provision-run-id").value=String(runId);$("start-experiment-id").value=String(exp.id);
+   if(signature===lastProvisioningSignature&&latestProvisioning){provisioningFresh=true;$("start-form").querySelector("button[type=submit]").disabled=false;return latestProvisioning;}
+   const previousRun=latestProvisioning?.run?.id;latestProvisioning=data;lastProvisioningSignature=signature;provisioningFresh=true;if(previousRun&&Number(previousRun)!==runId){$("demo-verified").checked=false;}$("provision-run-id").value=String(runId);$("start-experiment-id").value=String(exp.id);
    $("start-form").querySelector("button[type=submit]").disabled=false;
    box.innerHTML="<b>Latest verified provisioning result</b><p>"+esc(exp.name)+" · Experiment #"+esc(exp.id)+" · "+esc(exp.status||"created")+"</p><p>Feature: <code>"+esc(feature.name||"")+"</code></p><p>Metric: <code>"+esc(metric.eventName||"")+"</code></p><p>Provisioning run #"+esc(runId)+" · Project "+esc(a.target.projectId)+"</p><small>Request: "+esc(data.requestId||"legacy")+". Start approval revalidates the original artifact and live Flagsmith configuration.</small>";
    const resourceLinks=$("latest-resource-links");
@@ -69,6 +71,8 @@ async function loadReport(){
    resourceLinks.innerHTML="<div class='resource'><b>Feature flag</b><code>#"+esc(result.feature?.id)+"</code><span>"+esc(feature.name||"")+"</span>"+(featureUrl?" <a href='"+esc(featureUrl)+"' target='_blank' rel='noreferrer'>Open in Flagsmith ↗</a>":"")+"</div><div class='resource'><b>Treatment variation</b><code>#"+esc(result.treatment?.id)+"</code><span>"+esc(result.treatment?.value||"")+" · "+esc(result.treatment?.key||"")+"</span></div><div class='resource'><b>Primary metric</b><code>#"+esc(metric.id)+"</code><span>"+esc(metric.name||"")+" · "+esc(metric.eventName||"")+"</span></div><div class='resource'><b>Experiment</b><code>#"+esc(exp.id)+"</code><span>"+esc(exp.name||"")+" · "+esc(exp.status||"")+"</span>"+(experimentUrl?" <a href='"+esc(experimentUrl)+"' target='_blank' rel='noreferrer'>Open in Flagsmith ↗</a>":"")+"</div>";
    return data;
   }catch(e){
+   provisioningFresh=false;
+   $("start-form").querySelector("button[type=submit]").disabled=true;
    if(!latestProvisioning){lastProvisioningSignature="unavailable";$("provision-run-id").value="";$("start-experiment-id").value="";$("start-form").querySelector("button[type=submit]").disabled=true;box.textContent="No current successful provisioning result is available. FlagPilot will populate these details automatically after it creates and verifies a draft. Historical experiment IDs are not selected.";}else{box.textContent="Could not refresh provisioning status; keeping the last verified result for display only. "+e.message;}
    return null;
   }
@@ -380,8 +384,11 @@ function updateStartFormState(startRuns){
  const button=$("start-form").querySelector("button[type=submit]");
  const notice=$("start-notice");
  if(!button)return;
- if(!latestProvisioning){
-  button.disabled=true;button.textContent="Waiting for verified provisioning";return;
+ if(!latestProvisioning||!provisioningFresh){
+  button.disabled=true;
+  button.textContent=latestProvisioning?"Waiting for current provisioning":"Waiting for verified provisioning";
+  if(latestProvisioning)notice.textContent="The last verified provisioning result is display-only because the latest artifact could not be refreshed. A fresh artifact fetch is required before starting an experiment.";
+  return;
  }
  const {success,pending}=updateTimeline(startRuns);
  if(success){
@@ -561,6 +568,7 @@ $("refresh").addEventListener("click",async()=>{const button=$("refresh"),label=
  const startNotice=$("start-notice"),button=$("start-form").querySelector("button[type=submit]");
  if(!token){startNotice.textContent="Connect GitHub before requesting experiment start. No workflow was submitted.";return;}
  if(!latestProvisioning){startNotice.textContent="No verified provisioning result is available. No workflow was submitted.";return;}
+ if(!provisioningFresh){startNotice.textContent="Cannot request experiment start because the latest provisioning artifact has not been freshly verified. No workflow was submitted.";return;}
  if(!$("demo-verified").checked){startNotice.textContent="Confirm the Development SDK connection and expected feature response before requesting start. Exposure and conversion delivery must be verified after the workflow reports that the experiment is running.";return;}
  const provisionRunId=$("provision-run-id").value.trim(),experimentId=$("start-experiment-id").value.trim();
  if(!/^[1-9][0-9]*$/.test(provisionRunId)||!/^[1-9][0-9]*$/.test(experimentId)){startNotice.textContent="The verified provisioning run and experiment IDs are incomplete. No workflow was submitted.";return;}

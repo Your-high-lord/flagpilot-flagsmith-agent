@@ -1670,6 +1670,7 @@ test("embedded Recheck fails closed when the latest provisioning artifact cannot
  const {server,url}=await fixtureServer(report,provisioningData);
  const browser=await chromium.launch({headless:true});
  const dispatches=[];
+ const startDispatches=[];
  let failProvisioningRefresh=false;
  try{
   const page=await browser.newPage();
@@ -1713,6 +1714,11 @@ test("embedded Recheck fails closed when the latest provisioning artifact cannot
     await route.fulfill({status:204,body:""});
     return;
    }
+   if(path.endsWith("/actions/workflows/start-experiment.yml/dispatches")&&request.method()==="POST"){
+    startDispatches.push(request.postDataJSON());
+    await route.fulfill({status:204,body:""});
+    return;
+   }
    if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;}
    if(path.endsWith("/pending_deployments")||path.endsWith("/jobs")){
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(path.endsWith("/jobs")?{jobs:[]}:[])});
@@ -1723,6 +1729,7 @@ test("embedded Recheck fails closed when the latest provisioning artifact cannot
   await page.goto(url);
   const frame=page.frameLocator("#live-demo-frame");
   await frame.getByText("ENROLLED",{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector("#start-form button[type=submit]")?.disabled===false);
   await frame.locator("#conversion-button").click();
   await frame.getByText(/Click Recheck Flagsmith to request warehouse verification/).waitFor();
   assert.equal(await frame.locator("#result-event").innerText(),"SDK flush completed");
@@ -1730,6 +1737,9 @@ test("embedded Recheck fails closed when the latest provisioning artifact cannot
   await frame.locator("#connect-button").click();
   await frame.getByText(/Could not revalidate the latest published provisioning artifact.*No warehouse workflow was submitted/i).waitFor();
   assert.equal(dispatches.length,0,"a cached provisioning artifact must never authorize a warehouse workflow after the fresh artifact fetch fails");
+  assert.equal(await page.locator("#start-form button[type=submit]").isDisabled(),true,"the protected-start action must be disabled while the last artifact is only displayable, not freshly verified");
+  await page.locator("#start-form").evaluate(form=>form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  assert.equal(startDispatches.length,0,"a stale provisioning artifact must never authorize an experiment-start workflow");
   assert.equal(await frame.locator("#result-event").innerText(),"SDK flush completed","a failed metadata refresh must not rewrite the confirmed SDK flush state");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
