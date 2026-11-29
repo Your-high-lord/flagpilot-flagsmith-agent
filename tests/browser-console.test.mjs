@@ -1570,6 +1570,7 @@ test("embedded Recheck Flagsmith never starts warehouse verification for a draft
  try{
   const page=await browser.newPage();
   await page.addInitScript(()=>{
+   localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({environmentKey:"public-development-sdk-key",featureName:"fp_checkout",controlLabel:"Continue",eventName:"checkout_completed"}));
    window.flagsmith={async init(){},async identify(){},async getFlags(){},getExperimentFlag(){return{enabled:false,value:"control"};},trackEvent(){throw new Error("A draft must not track conversions.");},async flushEvents(){throw new Error("A draft must not flush conversions.");}};
   });
   await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
