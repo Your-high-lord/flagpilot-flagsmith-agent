@@ -57,11 +57,13 @@ test("embedded iframe and store content keep their Y positions through the real 
    let receivedEnvironmentKey=null;
    await page.route("**/__flagpilot_test__/flags",async route=>{receivedEnvironmentKey=route.request().headers()["x-environment-key"]||null;notifyFlagsmithStarted();await flagsmithGate;await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({flags:[]})});});
    await page.goto(url);
+   await page.getByText(/Experiment #596/).waitFor();
    const iframe=page.locator("#live-demo-frame");
    await iframe.scrollIntoViewIfNeeded();
    const frame=page.frameLocator("#live-demo-frame");
    await frame.locator("#connection-badge").waitFor();
    await flagsmithStarted;
+   await frame.locator("body").evaluate(body=>body.ownerDocument.fonts.ready);
    await page.evaluate(async()=>{
     await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     window.__flagpilotLayoutObserver?.disconnect();window.__flagpilotLayoutShifts=[];
