@@ -106,7 +106,7 @@
   connected=true;$("conversion-button").disabled=!enrolled||conversionAttempted;$("new-visitor").disabled=!featureEnabled||!hasExperiment;
   if(!featureEnabled)text("result-event","Blocked · waiting for experiment start");
   text("conversion-status",!featureEnabled
-    ?`Draft is disabled; expected pre-start state. No exposure or conversion was recorded. Reconnect after protected start approval to verify enrolment.`
+    ?`Draft is disabled; expected pre-start state; no exposure or conversion was recorded. Reconnect after protected start approval to verify enrolment.`
     :enrolled
       ?conversionAttempted
         ?`A conversion attempt for ${identity} is already recorded. Generate a new synthetic visitor before testing another conversion.`
