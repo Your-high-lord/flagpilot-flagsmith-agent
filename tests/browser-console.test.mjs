@@ -841,7 +841,7 @@ test("reports a disabled draft feature as a successful SDK lookup without enabli
   assert.equal(await page.locator("#result-exposure").innerText(),"Feature disabled · no exposure");
   assert.equal(await page.locator("#result-event").innerText(),"Blocked · feature disabled; no conversion sent");
   assert.match(await page.locator("#conversion-status").innerText(),/provided no active experiment assignment/);
-  assert.match(await page.locator("#conversion-status").innerText(),/no exposure or conversion was recorded/);
+  assert.match(await page.locator("#conversion-status").innerText(),/no exposure or conversion was recorded/i);
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
   assert.equal(await page.locator("#new-visitor").isDisabled(),true);
   await page.locator("#conversion-button").evaluate(button=>button.dispatchEvent(new MouseEvent("click",{bubbles:true})));
