@@ -204,10 +204,10 @@ async function handleEmbeddedWarehouseVerification(event){
    throw new Error("The latest provisioning artifact is incomplete. No warehouse workflow was submitted.");
   if(data.experimentId!==experimentId)
    throw new Error("The embedded demo is checking experiment #"+data.experimentId+", but the latest verified provisioning artifact is experiment #"+experimentId+". Refresh the demo before checking delivery.");
-  if(data.variant==="control"&&typeof proposal.controlLabel!=="string"&&result.experiment?.feature_state_value?.value!=="control")
-   throw new Error("The latest provisioning artifact does not contain a verified control configuration.");
-  if(data.variant==="treatment"&&(!result.treatment.key||!result.treatment.value))
-   throw new Error("The latest provisioning artifact does not contain a verified treatment variation.");
+  if(data.variant==="control"&&data.variationValue!=="control"&&data.variationValue!==proposal.controlLabel)
+   throw new Error("The SDK-returned control value does not match the latest provisioning artifact.");
+  if(data.variant==="treatment"&&data.variationValue!==result.treatment.value)
+   throw new Error("The SDK-returned treatment value does not match the latest provisioned variation.");
   const runData=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
   latestStartRuns=relevantStartRuns(runData.workflow_runs||[]);
   const expectedStartTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
