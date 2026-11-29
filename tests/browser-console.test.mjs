@@ -975,7 +975,11 @@ test("embedded SDK demo loads the latest provisioned feature and rechecks enrolm
   assert.equal(await page.locator("#feature-name").inputValue(),"fp_signup_button_label_live");
   assert.equal(await page.locator("#event-name").inputValue(),"demo_signup_completed");
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
-  await page.evaluate(()=>{window.__flagpilotActive=true;window.dispatchEvent(new Event("focus"));});
+  await page.evaluate(()=>{
+   window.__flagpilotActive=true;
+   window.dispatchEvent(new Event("focus"));
+   document.dispatchEvent(new Event("visibilitychange"));
+  });
   await page.getByText("ENROLLED",{exact:true}).waitFor();
   assert.equal(await page.locator("#conversion-button").isDisabled(),false);
   assert.equal(await page.locator("#conversion-button").innerText(),"Try it free");

@@ -1,7 +1,7 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,connectionInFlight=false;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,connectionInFlight=false,resumeRefreshTimer=null;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
@@ -11,6 +11,12 @@
   if(!node)return;
   node.textContent=message;
   node.dataset.state=state;
+ }
+ function cancelResumeRefresh(){
+  if(resumeRefreshTimer!==null){
+   clearTimeout(resumeRefreshTimer);
+   resumeRefreshTimer=null;
+  }
  }
  function openAttemptDb(){
   return new Promise((resolve,reject)=>{
@@ -63,6 +69,8 @@
  }
  function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:$("event-name").value.trim()};}
  async function connect(config){
+  // An explicit user action takes priority over a deferred tab-resume refresh.
+  cancelResumeRefresh();
   if(connectionInFlight){
    connectionMessage("A Flagsmith check is already running. Wait for its result before starting another.","pending");
    return;
@@ -178,11 +186,28 @@
   }finally{$("new-visitor").disabled=false;}
  });
  $("new-visitor").addEventListener("click",()=>{void newVisitor();});text("identity-value",identity);
- // Do not poll or re-identify on focus/visibility changes. Moving focus into
- // this iframe fires a focus event immediately before a user click; automatic
- // work here used to seize connectionInFlight and swallow the Recheck click.
- // The user controls rechecks, while the parent sends one explicit refresh
- // after its protected start workflow has been verified as successful.
+ // Do not poll periodically. A single debounced check is still useful when a
+ // tab genuinely resumes, but is delayed long enough for an intentional click
+ // to cancel it. Explicit Connect/Recheck always takes priority.
+ function scheduleResumeRefresh(){
+  if(document.visibilityState!=="visible"||!activeConfig||!connected||enrolled||connectionInFlight)return;
+  cancelResumeRefresh();
+  resumeRefreshTimer=setTimeout(()=>{
+   resumeRefreshTimer=null;
+   if(document.visibilityState!=="visible"||!activeConfig||!connected||enrolled||connectionInFlight)return;
+   void connect(activeConfig).catch(error=>{
+    text("connection-error",error instanceof Error?error.message:String(error));
+    connectionMessage("Resume recheck failed. See the error details below.","error");
+   });
+  },250);
+ }
+ window.addEventListener("focus",scheduleResumeRefresh);
+ document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible")scheduleResumeRefresh();
+  else cancelResumeRefresh();
+ });
+ // The parent sends one explicit refresh only after its protected start
+ // workflow has been verified as successful.
  window.addEventListener("message",event=>{
   if(event.origin!==window.location.origin||event.source!==window.parent||event.data?.type!=="flagpilot-refresh-demo")return;
   if(!activeConfig||!connected||enrolled||connectionInFlight)return;
