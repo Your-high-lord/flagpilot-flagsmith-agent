@@ -206,7 +206,7 @@
    await markConversionAttemptFlushed(eventIdentity);
    conversionFlushed=true;
    text("result-event","SDK flush completed");
-   text("conversion-status",`One synthetic conversion attempt '${activeConfig.eventName}' was flushed for ${eventIdentity}. Verify ingestion in the warehouse; do not retry this identity.`);
+   text("conversion-status",`One synthetic conversion attempt '${activeConfig.eventName}' was flushed for ${eventIdentity}. Click Recheck Flagsmith to request warehouse verification; do not retry this identity.`);
   }catch(e){
    if(!reserved){
     text("result-event","Persistent safety reservation failed");
