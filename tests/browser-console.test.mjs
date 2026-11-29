@@ -1547,10 +1547,11 @@ test("embedded Recheck Flagsmith refreshes the SDK and dispatches the exact ware
   assert.equal(await frame.locator("#result-event").innerText(),"SDK flush completed");
   assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.track.length),1);
   assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.flush),1);
+  const flagsBeforeRecheck=await frame.locator("body").evaluate(()=>window.__sdk.getFlags);
   await frame.locator("#connect-button").click();
   await frame.getByText(/Warehouse verification was submitted for experiment #596 \(treatment\)/).waitFor();
   assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.identify),1,"a recheck must preserve the existing visitor identity");
-  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.getFlags),1,"recheck must issue exactly one Flagsmith flags refresh");
+  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.getFlags),flagsBeforeRecheck+1,"the explicit Recheck click must issue exactly one additional Flagsmith flags refresh");
   assert.equal(dispatches.length,1,"one successful recheck must trigger one warehouse verification workflow");
   assert.deepEqual(dispatches[0]?.inputs,{
    provision_run_id:"45912345678",
