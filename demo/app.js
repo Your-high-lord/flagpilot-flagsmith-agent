@@ -185,7 +185,7 @@
   const button=$("connect-form").querySelector("button[type=submit]");
   button.disabled=true;button.textContent="Requesting warehouse verification…";
   text("conversion-status","Flagsmith refreshed. The prior synthetic conversion was flushed; requesting warehouse verification for the "+resolvedVariant+" variation…");
-  window.parent.postMessage({type:"flagpilot-warehouse-verification-request",requestId,experimentId:activeExperiment.id,variant:resolvedVariant,variationValue:currentFlagValue},window.location.origin);
+  window.parent.postMessage({type:"flagpilot-warehouse-verification-request",requestId,experimentId:activeExperiment.id,featureName:activeConfig.featureName,eventName:activeConfig.eventName,variant:resolvedVariant,variationValue:currentFlagValue},window.location.origin);
  }
  $("connect-form").addEventListener("submit",async e=>{
   e.preventDefault();
