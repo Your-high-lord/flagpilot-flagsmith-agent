@@ -1564,7 +1564,7 @@ test("embedded Recheck Flagsmith refreshes the SDK and dispatches the exact ware
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
-test("embedded Recheck Flagsmith never starts warehouse verification for a draft or a conversion without a confirmed SDK flush",async()=>{
+test("embedded Recheck Flagsmith never starts warehouse verification for a draft",async()=>{
  const {server,url}=await fixtureServer();
  const browser=await chromium.launch({headless:true});
  try{
@@ -1581,5 +1581,70 @@ test("embedded Recheck Flagsmith never starts warehouse verification for a draft
   await frame.getByText("Connected successfully; feature exists but is disabled because the experiment is still a draft.").waitFor();
   assert.equal(await frame.locator("#conversion-button").isDisabled(),true);
   assert.equal(await frame.locator("#result-event").innerText(),"Blocked · waiting for experiment start");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("embedded Recheck Flagsmith does not dispatch warehouse verification after an uncertain SDK flush",async()=>{
+ const provisioningData={
+  run:{id:45912345678,publishedAt:"2026-11-29T10:00:00.000Z"},
+  artifact:{
+   target:{projectId:55341},
+   createdAt:"2026-11-29T09:59:00.000Z",
+   proposal:{controlLabel:"Start free trial",treatment:{key:"treatment",value:"Try it free"}},
+   result:{
+    feature:{id:305244,name:"fp_checkout"},
+    treatment:{id:37135,key:"treatment",value:"Try it free",allocation:50},
+    metric:{id:589,name:"Checkout complete",eventName:"checkout_completed"},
+    experiment:{id:596,name:"Checkout test",status:"created"}
+   }
+  }
+ };
+ const {server,url}=await fixtureServer(report,provisioningData);
+ const browser=await chromium.launch({headless:true});
+ const dispatches=[];
+ try{
+  const page=await browser.newPage();
+  await page.addInitScript(()=>{
+   sessionStorage.setItem("flagpilot-gh-token","github_pat_test_only");
+   localStorage.setItem("flagpilot-demo-config-v1",JSON.stringify({environmentKey:"public-development-sdk-key",featureName:"fp_checkout",controlLabel:"Start free trial",eventName:"checkout_completed"}));
+   window.__sdk={identify:0,getFlags:0,track:0,flush:0};
+   window.flagsmith={
+    async init(){},
+    async identify(){window.__sdk.identify++;},
+    async getFlags(){window.__sdk.getFlags++;},
+    getExperimentFlag(){return{enabled:true,value:"Try it free",experiment:{id:596,name:"Checkout test",inExperiment:true}};},
+    trackEvent(){window.__sdk.track++;},
+    async flushEvents(){window.__sdk.flush++;throw new Error("simulated network timeout after SDK queueing");}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  await page.route("https://api.github.com/**",async route=>{
+   const request=route.request(),path=new URL(request.url()).pathname;
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent/actions/runs"&&request.method()==="GET"){
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({workflow_runs:[
+     {id:46160000001,run_number:12,path:".github/workflows/start-experiment.yml",display_title:"FlagPilot start · provision-45912345678 · experiment-596",head_branch:"main",status:"completed",conclusion:"success",created_at:"2026-11-29T10:00:00Z"}
+    ]})});
+    return;
+   }
+   if(path.endsWith("/actions/workflows/verify-experiment-results.yml/dispatches")&&request.method()==="POST"){
+    dispatches.push(request.postDataJSON());await route.fulfill({status:204,body:""});return;
+   }
+   if(path==="/repos/Your-high-lord/flagpilot-flagsmith-agent"){await route.fulfill({status:200,contentType:"application/json",body:"{}"});return;}
+   if(path.endsWith("/pending_deployments")||path.endsWith("/jobs")){await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(path.endsWith("/jobs")?{jobs:[]}:[])});return;}
+   await route.fulfill({status:404,contentType:"application/json",body:"{}"});
+  });
+  await page.goto(url);
+  const frame=page.frameLocator("#live-demo-frame");
+  await frame.getByText("ENROLLED",{exact:true}).waitFor();
+  await frame.locator("#conversion-button").click();
+  await frame.getByText(/Delivery uncertain · do not retry/).waitFor();
+  await frame.locator("#connect-button").click();
+  await frame.getByText(/no confirmed SDK flush.*automatic warehouse verification is blocked/i).waitFor();
+  assert.equal(await frame.locator("#result-event").innerText(),"Delivery uncertain · do not retry");
+  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.track),1);
+  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.flush),1);
+  assert.equal(await frame.locator("body").evaluate(()=>window.__sdk.getFlags),1);
+  assert.equal(dispatches.length,0,"an uncertain SDK flush must never be presented as a verified warehouse-ingestion request");
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
