@@ -1,4 +1,4 @@
-(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null,latestStartRuns=[],lastEventVerificationRequest=null;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
+(()=>{const $=id=>document.getElementById(id),REPO="Your-high-lord/flagpilot-flagsmith-agent";let token=sessionStorage.getItem("flagpilot-gh-token")||"",latestReport=null,latestProvisioning=null,refreshBusy=false,lastLiveMarkup="",monitorTimer=null,monitorGeneration=0,lastSuccessfulStartNotified=0,lastReportSignature=null,lastProposalSignature=null,lastProvisioningSignature=null,lastCreationJobsRunId=null,lastCreationJobsFetchedAt=0,lastCreationJobs=null,lastEvidenceSignature=null,latestStartRuns=[],lastEventVerificationRequest=null,embeddedVerificationBusy=false;const liveFeedback=$("live-feedback");const requestedReviewAt=()=>Number(sessionStorage.getItem("flagpilot-review-requested-at")||0);const form=$("plan-form"),request=$("request"),count=$("count"),notice=$("notice"),live=$("live-status");function headers(){return{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"}}async function gh(path,options={}){if(!token)throw Error("Connect a GitHub fine-grained token first.");const r=await fetch("https://api.github.com"+path,{...options,headers:{...headers(),...(options.headers||{})}});if(!r.ok)throw Error("GitHub API "+r.status+": "+(await r.text()).slice(0,220));return r.status===204?null:r.json()}function expectedReviewIsStale(requestedAt,reportTime,reportUrl,expectedUrl,reportRequestId,expectedRequestId){return requestedAt>0&&(!Number.isFinite(reportTime)||reportTime<requestedAt||Boolean(expectedUrl&&reportUrl!==expectedUrl)||Boolean(expectedRequestId&&reportRequestId!==expectedRequestId));}function getPromotionEligibility(report){
  const pr=report?.pullRequest,review=report?.review,metric=review?.metric,plan=review?.instrumentationPlan,evidence=report?.instrumentationEvidence;
  const reasons=[];
  if(pr?.truncated!==false||!Array.isArray(pr?.changedFiles)||pr.reportedChangedFileCount!==pr.changedFiles.length||!(/^[0-9a-f]{40}$/i.test(pr.headSha||""))||!(/^[0-9a-f]{40}$/i.test(pr.baseSha||"")))reasons.push("the PR review is incomplete or missing immutable commit evidence");
@@ -166,6 +166,100 @@ async function updateCreationTimeline(runs){
   ["stage-plan-request","stage-plan-generated","stage-plan-published","stage-create-approval","stage-resources-created","stage-resources-verified"].forEach((id,i)=>setTimelineStage(id,"done",["Request received","Gemini plan generated","Proposal validated & published","Human approval to create","Flagsmith resources created","Verify resources"][i],"Confirmed by successful provisioning Run #"+latestPlan.run_number+".","Complete"));
  }
 }
+function warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,variant){
+ return "flagpilot-warehouse-verification:"+[provisionRunId,experimentId,startRunId,variant].join(":");
+}
+async function handleEmbeddedWarehouseVerification(event){
+ const frame=$("live-demo-frame");
+ const data=event.data;
+ if(event.origin!==window.location.origin||event.source!==frame?.contentWindow||
+  data?.type!=="flagpilot-warehouse-verification-request")return;
+ const requestId=data.requestId;
+ const respond=(status,message)=>{
+  frame?.contentWindow?.postMessage({type:"flagpilot-warehouse-verification-result",requestId,status,message},window.location.origin);
+ };
+ if(typeof requestId!=="string"||!/^[0-9a-f-]{36}$/i.test(requestId)||
+  !Number.isSafeInteger(data.experimentId)||data.experimentId<=0||
+  !["control","treatment"].includes(data.variant)){
+  respond("rejected","FlagPilot rejected an invalid warehouse-verification request. No GitHub workflow was submitted.");
+  return;
+ }
+ if(embeddedVerificationBusy){
+  respond("pending","FlagPilot is already validating a warehouse-verification request. Check Runs & approvals before trying again.");
+  return;
+ }
+ embeddedVerificationBusy=true;
+ try{
+  if(!token)throw new Error("Connect GitHub in the FlagPilot dashboard first. No warehouse workflow was submitted.");
+  await loadProvisioning();
+  const artifact=latestProvisioning?.artifact||{},result=artifact.result||{},proposal=artifact.proposal||{};
+  const provisionRunId=String(latestProvisioning?.run?.id||"");
+  const experimentId=Number(result.experiment?.id);
+  const featureId=Number(result.feature?.id),metricId=Number(result.metric?.id);
+  if(!/^[1-9][0-9]*$/.test(provisionRunId)||!Number.isSafeInteger(experimentId)||experimentId<=0||
+   !Number.isSafeInteger(featureId)||featureId<=0||!Number.isSafeInteger(metricId)||metricId<=0||
+   typeof result.metric?.eventName!=="string"||!result.metric.eventName||
+   typeof result.treatment?.key!=="string"||!result.treatment.key||
+   typeof result.treatment?.value!=="string"||!result.treatment.value)
+   throw new Error("The latest provisioning artifact is incomplete. No warehouse workflow was submitted.");
+  if(data.experimentId!==experimentId)
+   throw new Error("The embedded demo is checking experiment #"+data.experimentId+", but the latest verified provisioning artifact is experiment #"+experimentId+". Refresh the demo before checking delivery.");
+  if(data.variant==="control"&&typeof proposal.controlLabel!=="string"&&result.experiment?.feature_state_value?.value!=="control")
+   throw new Error("The latest provisioning artifact does not contain a verified control configuration.");
+  if(data.variant==="treatment"&&(!result.treatment.key||!result.treatment.value))
+   throw new Error("The latest provisioning artifact does not contain a verified treatment variation.");
+  if(!Array.isArray(latestStartRuns)||!latestStartRuns.length){
+   const runData=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
+   latestStartRuns=relevantStartRuns(runData.workflow_runs||[]);
+  }
+  const expectedStartTitle="FlagPilot start · provision-"+provisionRunId+" · experiment-"+experimentId;
+  const successfulStart=latestStartRuns.filter(run=>run.path===".github/workflows/start-experiment.yml"&&
+   run.head_branch==="main"&&run.display_title===expectedStartTitle&&run.status==="completed"&&run.conclusion==="success")
+   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+  if(!successfulStart)
+   throw new Error("Experiment #"+experimentId+" has no matching successful protected start run. Start and verify it before requesting warehouse ingestion verification.");
+  const startRunId=String(successfulStart.id);
+  const expectedVariant=String(data.variant);
+  const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+
+   " · start-"+startRunId+" · variant-"+expectedVariant;
+  const runData=await gh("/repos/"+REPO+"/actions/runs?branch=main&per_page=100");
+  const runs=runData.workflow_runs||[];
+  const existing=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&
+   run.head_branch==="main"&&run.display_title===title)
+   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+  if(existing&&existing.status!=="completed"){
+   lastEventVerificationRequest={provisionRunId,experimentId:String(experimentId),startRunId,expectedVariant,requestedAt:Date.now()};
+   respond("pending","Warehouse verification is already running in GitHub Actions Run #"+(existing.run_number||existing.id)+". FlagPilot is monitoring its result.");
+   startMonitoring();
+   return;
+  }
+  const cooldownKey=warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,expectedVariant);
+  const lastRequestedAt=Number(sessionStorage.getItem(cooldownKey)||0);
+  if(lastRequestedAt&&Date.now()-lastRequestedAt<5*60*1000){
+   const remaining=Math.ceil((5*60*1000-(Date.now()-lastRequestedAt))/1000);
+   respond("pending","A warehouse refresh was already requested for this experiment and variant. Flagsmith enforces a refresh cooldown; wait about "+remaining+" seconds before requesting another check.");
+   return;
+  }
+  await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{
+   method:"POST",
+   body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:String(experimentId),start_run_id:startRunId,expected_variant:expectedVariant}})
+  });
+  const requestedAt=Date.now();
+  sessionStorage.setItem(cooldownKey,String(requestedAt));
+  lastEventVerificationRequest={provisionRunId,experimentId:String(experimentId),startRunId,expectedVariant,requestedAt};
+  const button=$("verify-event-delivery"),notice=$("event-verification-notice");
+  if(button){button.disabled=true;button.textContent="Verification submitted";}
+  if(notice)notice.textContent="Recheck Flagsmith triggered warehouse verification for the "+expectedVariant+" variation. GitHub Actions is refreshing the exact metric results.";
+  respond("submitted","Warehouse verification was submitted for experiment #"+experimentId+" ("+expectedVariant+"). See Runs & approvals for the result.");
+  startMonitoring();
+  await refresh();
+ }catch(error){
+  respond("rejected","Warehouse verification was not submitted: "+(error instanceof Error?error.message:String(error)));
+ }finally{
+  embeddedVerificationBusy=false;
+ }
+}
+window.addEventListener("message",event=>{void handleEmbeddedWarehouseVerification(event);});
 function updateEvidence(runs,startRuns){
  const box=$("latest-evidence");if(!box)return;
  latestStartRuns=startRuns;
@@ -432,7 +526,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
   const same=(existing.workflow_runs||[]).find(run=>run.path===".github/workflows/verify-experiment-results.yml"&&run.display_title===title&&run.status!=="completed");
   if(same){notice.textContent="Verification is already active in Run #"+same.run_number+".";return;}
   await gh("/repos/"+REPO+"/actions/workflows/verify-experiment-results.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs:{provision_run_id:provisionRunId,experiment_id:experimentId,start_run_id:startRunId,expected_variant:expectedVariant}})});
-  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,expectedVariant,requestedAt:Date.now()};
+  const requestedAt=Date.now();\n  sessionStorage.setItem(warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId,expectedVariant),String(requestedAt));\n  lastEventVerificationRequest={provisionRunId,experimentId,startRunId,expectedVariant,requestedAt};
   notice.textContent="The "+(expectedVariant==="any"?"overall":expectedVariant)+" conversion verification was submitted. FlagPilot will check fresh warehouse results and require a post-exposure conversion in the selected variant.";
   button.textContent="Verification submitted";
   startMonitoring();await refresh();
