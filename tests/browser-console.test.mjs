@@ -437,6 +437,82 @@ test("integration status cards never overlap copy or overflow at desktop, tablet
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
 
+test("Recheck Flagsmith click performs a fresh SDK request and focus changes do not steal the click",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1280,height:900}});
+  await page.addInitScript(()=>{
+   window.__flagsmithIdentifyCount=0;
+   window.__flagsmithEventCalls=[];
+   window.flagsmith={
+    async init(){},
+    async identify(identity){
+     window.__flagsmithIdentifyCount++;
+     const response=await fetch("/__flagpilot_recheck__/flags?identity="+encodeURIComponent(identity),{cache:"no-store"});
+     if(!response.ok)throw new Error("Mock Flagsmith recheck failed: "+response.status);
+    },
+    getExperimentFlag(){return{enabled:false,value:"control"};},
+    trackEvent(){window.__flagsmithEventCalls.push("trackEvent");},
+    async flushEvents(){window.__flagsmithEventCalls.push("flushEvents");}
+   };
+  });
+  await page.route("https://cdn.jsdelivr.net/npm/@flagsmith/flagsmith@12.5.0/index.js",route=>route.fulfill({status:200,contentType:"text/javascript",body:""}));
+  let requestCount=0;
+  await page.route("**/__flagpilot_recheck__/flags**",async route=>{
+   requestCount++;
+   await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({flags:[]})});
+  });
+  await page.goto(new URL("store.html",url).href);
+  const button=page.locator("#connect-button");
+  await page.locator("#environment-key").fill("public-development-sdk-key");
+  await button.click();
+  await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+  assert.equal(requestCount,1,"initial connect must issue exactly one Flagsmith request");
+  assert.equal(await page.evaluate(()=>window.__flagsmithIdentifyCount),1);
+  assert.equal(await button.innerText(),"Recheck Flagsmith");
+  // Moving focus to the iframe/page must not trigger an unsolicited SDK request.
+  await page.evaluate(()=>{
+   window.dispatchEvent(new Event("focus"));
+   document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForTimeout(100);
+  assert.equal(requestCount,1,"focus and visibility changes must not poll Flagsmith");
+  assert.equal(await page.evaluate(()=>window.__flagsmithIdentifyCount),1);
+  // The explicit Recheck click must invoke the direct button handler and hit the API.
+  await button.click();
+  await page.getByText("CONNECTED · FLAG DISABLED",{exact:true}).waitFor();
+  assert.equal(requestCount,2,"Recheck Flagsmith must issue a fresh Flagsmith request");
+  assert.equal(await page.evaluate(()=>window.__flagsmithIdentifyCount),2);
+  assert.equal(await button.innerText(),"Recheck Flagsmith");
+  assert.equal(await button.isEnabled(),true);
+  assert.equal(await page.locator("#conversion-button").isDisabled(),true,"a disabled draft must never enable synthetic conversion");
+  assert.deepEqual(await page.evaluate(()=>window.__flagsmithEventCalls),[],"a recheck must not send exposure/conversion events for a disabled draft");
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
+test("Recheck Flagsmith button remains visible and hit-testable without an overlay",async()=>{
+ const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage();
+  for(const width of [1280,768,390]){
+   await page.setViewportSize({width,height:900});
+   await page.goto(new URL("store.html",url).href);
+   const button=page.locator("#connect-button");
+   await button.scrollIntoViewIfNeeded();
+   assert.equal(await button.isVisible(),true,"connect/recheck button must be visible at "+width+"px");
+   const hit=await button.evaluate(element=>{
+    const rect=element.getBoundingClientRect();
+    const style=getComputedStyle(element);
+    const top=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+    return{pointerEvents:style.pointerEvents,display:style.display,visibility:style.visibility,hitButton:top===element||element.contains(top),width:rect.width,height:rect.height};
+   });
+   assert.equal(hit.pointerEvents,"auto","button pointer events at "+width+"px");
+   assert.equal(hit.display,"block","button display at "+width+"px");
+   assert.equal(hit.visibility,"visible","button visibility at "+width+"px");
+   assert.equal(hit.hitButton,true,"no overlay may intercept the button click at "+width+"px: "+JSON.stringify(hit));
+   assert.ok(hit.width>100&&hit.height>=44,"button hit target must remain usable at "+width+"px: "+JSON.stringify(hit));
+  }
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
 test("SDK connect button shows busy, success and recheck states for a disabled draft feature",async()=>{
  const {server,url}=await fixtureServer();const browser=await chromium.launch({headless:true});
  try{
@@ -899,7 +975,11 @@ test("embedded SDK demo loads the latest provisioned feature and rechecks enrolm
   assert.equal(await page.locator("#feature-name").inputValue(),"fp_signup_button_label_live");
   assert.equal(await page.locator("#event-name").inputValue(),"demo_signup_completed");
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
-  await page.evaluate(()=>{window.__flagpilotActive=true;window.dispatchEvent(new Event("focus"));});
+  await page.evaluate(()=>{
+   window.__flagpilotActive=true;
+   window.dispatchEvent(new Event("focus"));
+   document.dispatchEvent(new Event("visibilitychange"));
+  });
   await page.getByText("ENROLLED",{exact:true}).waitFor();
   assert.equal(await page.locator("#conversion-button").isDisabled(),false);
   assert.equal(await page.locator("#conversion-button").innerText(),"Try it free");
