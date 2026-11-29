@@ -223,22 +223,31 @@ async function handleEmbeddedWarehouseVerification(event){
    throw new Error("Experiment #"+experimentId+" has no matching successful protected start run. Start and verify it before requesting warehouse ingestion verification.");
   const startRunId=String(successfulStart.id);
   const expectedVariant=String(data.variant);
-  const title="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+
-   " · start-"+startRunId+" · variant-"+expectedVariant;
+  const titlePrefix="FlagPilot verify events · provision-"+provisionRunId+" · experiment-"+experimentId+
+   " · start-"+startRunId+" · variant-";
+  const title=titlePrefix+expectedVariant;
   const runs=runData.workflow_runs||[];
-  const existing=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&
-   run.head_branch==="main"&&run.display_title===title)
-   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
-  if(existing&&existing.status!=="completed"){
-   const existingCreatedAt=Date.parse(existing.created_at);
-   lastEventVerificationRequest={provisionRunId,experimentId:String(experimentId),startRunId,expectedVariant,requestedAt:Number.isFinite(existingCreatedAt)?existingCreatedAt:Date.now()};
-   respond("pending","Warehouse verification is already running in GitHub Actions Run #"+(existing.run_number||existing.id)+". FlagPilot is monitoring its result.");
-   startMonitoring();
+  const verificationRuns=runs.filter(run=>run.path===".github/workflows/verify-experiment-results.yml"&&
+   run.head_branch==="main"&&typeof run.display_title==="string"&&run.display_title.startsWith(titlePrefix))
+   .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+  const activeVerification=verificationRuns.find(run=>run.status!=="completed");
+  if(activeVerification){
+   const activeVariant=activeVerification.display_title.slice(titlePrefix.length);
+   if(activeVariant===expectedVariant){
+    const existingCreatedAt=Date.parse(activeVerification.created_at);
+    lastEventVerificationRequest={provisionRunId,experimentId:String(experimentId),startRunId,expectedVariant,requestedAt:Number.isFinite(existingCreatedAt)?existingCreatedAt:Date.now()};
+    respond("pending","Warehouse verification is already running in GitHub Actions Run #"+(activeVerification.run_number||activeVerification.id)+". FlagPilot is monitoring its result.");
+    startMonitoring();
+   }else{
+    respond("pending","Warehouse verification for the "+activeVariant+" variation is already running for this experiment. The five-minute Flagsmith refresh cooldown is shared across control and treatment.");
+   }
    return;
   }
-  if(existing&&Number.isFinite(Date.parse(existing.created_at))&&Date.now()-Date.parse(existing.created_at)<5*60*1000){
-   const remaining=Math.ceil((5*60*1000-(Date.now()-Date.parse(existing.created_at)))/1000);
-   respond("pending","A warehouse refresh was already completed for this experiment less than five minutes ago. Flagsmith limits refreshes per experiment across both variants; wait about "+remaining+" seconds before checking another variant.");
+  const recentVerification=verificationRuns[0];
+  if(recentVerification&&Number.isFinite(Date.parse(recentVerification.created_at))&&Date.now()-Date.parse(recentVerification.created_at)<5*60*1000){
+   const remaining=Math.ceil((5*60*1000-(Date.now()-Date.parse(recentVerification.created_at)))/1000);
+   const recentVariant=recentVerification.display_title.slice(titlePrefix.length);
+   respond("pending","A warehouse refresh was already completed for the "+recentVariant+" variation of this experiment less than five minutes ago. Flagsmith limits refreshes per experiment across both variants; wait about "+remaining+" seconds before checking again.");
    return;
   }
   const cooldownKey=warehouseVerificationCooldownKey(provisionRunId,experimentId,startRunId);
