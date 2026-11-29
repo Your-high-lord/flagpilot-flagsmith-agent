@@ -1,10 +1,16 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,resumeRefreshBusy=false,lastResumeRefreshAt=0,experimentRefreshTimer=null;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,enrolled=false,conversionAttempted=false,resumeRefreshBusy=false,lastResumeRefreshAt=0,experimentRefreshTimer=null,connectionInFlight=false;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
+ function connectionMessage(message,state="info"){
+  const node=$("connection-feedback");
+  if(!node)return;
+  node.textContent=message;
+  node.dataset.state=state;
+ }
  function openAttemptDb(){
   return new Promise((resolve,reject)=>{
    if(!window.indexedDB){reject(new Error("This browser does not provide IndexedDB; conversion tracking is disabled to prevent duplicate attempts."));return;}
@@ -56,6 +62,14 @@
  }
  function readConfig(){return{environmentKey:$("environment-key").value.trim(),featureName:$("feature-name").value.trim(),controlLabel:$("control-label").value.trim(),eventName:$("event-name").value.trim()};}
  async function connect(config){
+  if(connectionInFlight)return;
+  connectionInFlight=true;
+  const connectButton=$("connect-form").querySelector("button[type=submit]");
+  connectButton.disabled=true;
+  connectButton.textContent="Connecting to Flagsmith…";
+  connectionMessage("Connecting to the FlagPilot Development environment…","pending");
+  let connectionSucceeded=false;
+  try{
   if(!window.flagsmith)throw new Error("Flagsmith SDK did not load. Refresh and try again.");
   if(!config.environmentKey||!config.featureName||!config.controlLabel||!config.eventName)throw new Error("Complete all connection fields.");
   // Flagsmith SDK v12.5.0 sends environmentID as the X-Environment-Key HTTP header.
@@ -102,6 +116,22 @@
         :`The feature connection succeeded and '${label}' was loaded, but Flagsmith returned no experiment metadata. The experiment may still be a draft/not running or may not be linked to this feature in this environment. Verify the experiment is running before generating visitors. No exposure or conversion was recorded.`);
   localStorage.setItem(CONFIG_KEY,JSON.stringify(config));
   scheduleExperimentRefresh();
+  connectionSucceeded=true;
+  connectionMessage(!featureEnabled
+   ?"Connected successfully. The feature exists but is disabled because the experiment is still a draft. No exposure or conversion can be recorded before the protected start approval."
+   :enrolled
+     ?`Connected and enrolled in ${experiment.name} (#${experiment.id}). You can run one synthetic conversion for this visitor.`
+     :hasExperiment
+       ?`Connected successfully, but this visitor is not enrolled in ${experiment.name} (#${experiment.id}). No conversion is available for this identity.`
+       :"The feature lookup succeeded, but Flagsmith returned no active experiment metadata. Conversion remains disabled.","success");
+ }catch(error){
+  connectionMessage("Connection failed. See the error details below.","error");
+  throw error;
+ }finally{
+  connectionInFlight=false;
+  connectButton.disabled=false;
+  connectButton.textContent=connectionSucceeded?"Recheck Flagsmith":"Retry connection";
+ }
  }
  async function newVisitor(){identity=`fp-demo-${crypto.randomUUID()}`;localStorage.setItem(STORAGE_KEY,identity);conversionAttempted=false;text("identity-value",identity);connected=false;enrolled=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;if(!activeConfig){text("conversion-status","New synthetic visitor created. Connect Flagsmith to evaluate.");return;}try{await connect(activeConfig);}catch(e){text("connection-error",e instanceof Error?e.message:String(e));text("conversion-status","New identity could not be evaluated.");}}
  $("connect-form").addEventListener("submit",async e=>{e.preventDefault();try{await connect(readConfig());}catch(error){connected=false;$("conversion-button").disabled=true;$("new-visitor").disabled=true;text("connection-badge","ERROR");$("connection-badge").className="status status-off";$("connection-error").textContent=error instanceof Error?error.message:String(error);text("result-exposure","Not verified");text("conversion-status","No conversion has been sent.");}});
@@ -192,16 +222,4 @@
   }
  }
  void restoreLatestDemoConfig();
- function reportEmbeddedHeight(){
-  if(window.parent===window)return;
-  const height=Math.max(document.documentElement.scrollHeight,document.body?.scrollHeight||0);
-  window.parent.postMessage({type:"flagpilot-store-height",height},window.location.origin);
- }
- if(window.parent!==window){
-  if(typeof ResizeObserver!=="undefined")new ResizeObserver(reportEmbeddedHeight).observe(document.body);
-  window.addEventListener("load",reportEmbeddedHeight);
-  window.addEventListener("resize",reportEmbeddedHeight);
-  setTimeout(reportEmbeddedHeight,300);
-  setTimeout(reportEmbeddedHeight,1200);
- }
 })();
