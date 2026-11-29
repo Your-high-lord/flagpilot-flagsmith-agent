@@ -473,4 +473,10 @@ $("refresh").addEventListener("click",async()=>{const button=$("refresh"),label=
   if(!submitted)button.disabled=false;
  }
 });
+const liveDemoFrame=$("live-demo-frame");
+window.addEventListener("message",event=>{
+ if(!liveDemoFrame||event.origin!==window.location.origin||event.source!==liveDemoFrame.contentWindow||event.data?.type!=="flagpilot-store-height")return;
+ const height=Number(event.data.height);
+ if(Number.isFinite(height)&&height>=600&&height<=4000)liveDemoFrame.style.height=Math.ceil(height)+"px";
+});
 const connect=document.createElement("button");connect.className="button ghost";connect.textContent=token?"GitHub connected":"Connect GitHub";document.querySelector(".top-actions").prepend(connect);connect.addEventListener("click",()=>{$("token").value="";$("token-dialog").showModal()});$("token-form").addEventListener("submit",async e=>{e.preventDefault();token=$("token").value.trim();try{const me=await gh("/repos/"+REPO);sessionStorage.setItem("flagpilot-gh-token",token);$("token-dialog").close();connect.textContent="GitHub connected";notice.textContent="GitHub connected in this browser tab. FlagPilot can submit workflows, monitor progress and present eligible protected approvals here.";await refresh();startMonitoring()}catch(err){token="";sessionStorage.removeItem("flagpilot-gh-token");notice.textContent="GitHub connection failed: "+err.message}});loadReport();loadProposal();loadProvisioning();if(token){connect.textContent="GitHub connected";refresh();startMonitoring()}})();

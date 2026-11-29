@@ -125,7 +125,7 @@
        ?`Connected successfully, but this visitor is not enrolled in ${experiment.name} (#${experiment.id}). No conversion is available for this identity.`
        :"The feature lookup succeeded, but Flagsmith returned no active experiment metadata. Conversion remains disabled.","success");
  }catch(error){
-  connectionMessage("Connection failed: "+(error instanceof Error?error.message:String(error)),"error");
+  connectionMessage("Connection failed. See the error details below.","error");
   throw error;
  }finally{
   connectionInFlight=false;

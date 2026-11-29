@@ -308,7 +308,9 @@ test("SDK connect button exposes errors and returns to a retryable state",async(
   await page.getByText("ERROR",{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector("#connect-form button[type=submit]")?.textContent==="Retry connection");
   assert.equal(await button.isDisabled(),false);
-  assert.match(await page.locator("#connection-feedback").innerText(),/simulated Development key rejection/);
+  assert.equal(await page.locator("#connection-feedback").innerText(),"Connection failed. See the error details below.");
+  assert.match(await page.locator("#connection-error").innerText(),/simulated Development key rejection/);
+  assert.equal(await page.getByText(/simulated Development key rejection/).count(),1,"the detailed error must appear only once");
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
@@ -616,6 +618,8 @@ test("keeps a missing feature distinct from an existing but disabled draft featu
   await page.locator("#environment-key").fill("public-development-sdk-key");
   await page.locator("#connect-form button[type=submit]").click();
   await page.getByText(/Flagsmith did not return feature 'fp_checkout'/).waitFor();
+  assert.equal(await page.locator("#connection-feedback").innerText(),"Connection failed. See the error details below.");
+  assert.match(await page.locator("#connection-error").innerText(),/Flagsmith did not return feature 'fp_checkout'/);
   assert.equal(await page.locator("#connection-badge").innerText(),"ERROR");
   assert.equal(await page.locator("#conversion-button").isDisabled(),true);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
