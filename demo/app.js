@@ -1,7 +1,7 @@
 (() => {
  const $=id=>document.getElementById(id),STORAGE_KEY="flagpilot-demo-identity-v1",CONFIG_KEY="flagpilot-demo-config-v1";
  const DEFAULT_DEMO_CONVERSION_EVENT="demo_signup_completed",ATTEMPT_DB="flagpilot-demo-safety",ATTEMPT_STORE="conversion-attempts";
- let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,connectionInFlight=false,pendingParentRefresh=false;
+ let identity=localStorage.getItem(STORAGE_KEY)||`fp-demo-${crypto.randomUUID()}`,connected=false,activeConfig=null,sdkInitialised=false,sdkEnvironmentKey=null,sdkIdentity=null,enrolled=false,conversionAttempted=false,connectionInFlight=false,pendingParentRefresh=false,resumeRefreshBusy=false,lastResumeRefreshAt=0;
  // Persist the first identity immediately so reloads and other tabs reuse the same visitor.
  localStorage.setItem(STORAGE_KEY,identity);
  const text=(id,value)=>{$(id).textContent=value;};
@@ -190,8 +190,20 @@
   try{await connect(activeConfig);}
   catch(error){text("connection-error",error instanceof Error?error.message:String(error));}
  }
+ async function refreshAfterVisibilityResume(){
+  if(document.visibilityState==="hidden"||!activeConfig||!connected||enrolled||connectionInFlight||resumeRefreshBusy)return;
+  const now=Date.now();
+  if(now-lastResumeRefreshAt<5000)return;
+  lastResumeRefreshAt=now;
+  resumeRefreshBusy=true;
+  try{await connect(activeConfig);}
+  catch(error){text("connection-error",error instanceof Error?error.message:String(error));}
+  finally{resumeRefreshBusy=false;}
+ }
  document.addEventListener("visibilitychange",()=>{
-  if(document.visibilityState==="visible"&&pendingParentRefresh)void refreshAfterParentStart();
+  if(document.visibilityState!=="visible")return;
+  if(pendingParentRefresh)void refreshAfterParentStart();
+  else void refreshAfterVisibilityResume();
  });
  window.addEventListener("message",event=>{
   if(event.origin!==window.location.origin||event.source!==window.parent||event.data?.type!=="flagpilot-refresh-demo")return;
